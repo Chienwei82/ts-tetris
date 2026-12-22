@@ -30,4 +30,23 @@ describe('resumen del aviso de clear', () => {
     expect(s.title).toBe('¡DOBLE!');
     expect(s.detail).toBe('Doble');
   });
+
+  it('titula el T-spin y añade el B2B al desglose', () => {
+    const full = clearSummary({ clearType: 'double', lines: 2, comboCount: 0, scoreGained: 3600, tSpin: 'full', b2b: 2 });
+    expect(full.title).toBe('¡T-SPIN DOBLE!');
+    expect(full.detail).toBe('+3600 · B2B x2');
+    const single = clearSummary({ clearType: 'single', lines: 1, comboCount: 0, scoreGained: 800, tSpin: 'full' });
+    expect(single.title).toBe('¡T-SPIN!');
+    const mini = clearSummary({ clearType: 'single', lines: 1, comboCount: 0, scoreGained: 200, tSpin: 'mini' });
+    expect(mini.title).toBe('¡MINI T-SPIN!');
+  });
+
+  it('un Perfect Clear tiene titular propio', () => {
+    const pc = clearSummary({ clearType: 'tetris', lines: 4, comboCount: 0, scoreGained: 3200, perfectClear: true });
+    expect(pc.title).toBe('¡PERFECT CLEAR!');
+    expect(pc.detail).toBe('+3200');
+    const pcWithTspin = clearSummary({ clearType: 'double', lines: 2, comboCount: 0, scoreGained: 3200, tSpin: 'full', perfectClear: true });
+    expect(pcWithTspin.title).toBe('¡T-SPIN DOBLE!');
+    expect(pcWithTspin.detail).toContain('Perfect Clear');
+  });
 });

@@ -13,12 +13,18 @@ export class AutoShift {
   private held = false;
   private elapsed = 0;
   private acc = 0;
-  private readonly das: number;
-  private readonly arr: number;
+  private das: number;
+  private arr: number;
 
   constructor(das: number, arr: number) {
     this.das = das;
     this.arr = arr;
+  }
+
+  /** Cambia la sensibilidad en caliente (ajustes DAS/ARR). */
+  setTiming(das: number, arr: number): void {
+    this.das = Math.max(0, das);
+    this.arr = Math.max(0.008, arr);
   }
 
   press(): void { this.held = true; this.elapsed = 0; this.acc = 0; }

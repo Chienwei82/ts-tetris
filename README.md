@@ -41,7 +41,7 @@ aparece un aviso de clasificación no disponible (el botón nunca se oculta) y e
 envío de puntaje se puede reintentar.
 
 ```bash
-npm test         # tests de lógica (vitest 5, 280 tests)
+npm test         # tests de lógica (vitest 5, 344 tests)
 npm run build    # type-check (tsc 7 nativo) + type-check del API + bundle Rolldown/Oxc
 npm run preview  # sirve dist/ (también en LAN: http://<tu-IP>:4173)
 npm run curate   # (opcional) regenera las semillas curadas de la música
@@ -100,11 +100,33 @@ El modo se elige automáticamente por detección de dispositivo; si la detecció
 es ambigua aparece una pantalla de selección al arrancar y la elección persiste
 en `localStorage` (se puede cambiar con **⚙️ Controles**).
 
+**Sensibilidad DAS/ARR** (Ajustes avanzados del inicio): presets Lenta (200/60 ms),
+Normal (150/45 ms) y Rápida (100/25 ms), o personalizada con dos deslizadores.
+Se aplica igual a teclado, botones táctiles y mando, y se recuerda en `localStorage`.
+
+**Mando (Gamepad API, layout estándar)**: cruceta o stick para mover (con DAS/ARR),
+↓/stick abajo caída suave, ↑ o A rotar horario (A también confirma en menús),
+B rotar antihorario, X/LB reserva, RB/RT caída instantánea, Start pausa y
+Back/Select ayuda. Se sondea cada frame; si no hay mando conectado no hace nada.
+
+**Buffer de entrada (120 ms)**: una pulsación de mover/rotar/reservar rechazada
+justo antes de que la pieza se fije se recuerda y se aplica una sola vez a la
+pieza nueva (nunca se duplica una acción ya aplicada; la caída instantánea no se
+bufferea y el buffer se limpia al pausar, reiniciar o abrir ayuda/ranking).
+
 ## Reglas
 
 - Tablero 10×20, 7 piezas clásicas con aleatorio 7-bag.
 - Gravedad progresiva por nivel: 100/300/500/800 × nivel, bonus de combo
   +50×combo×nivel, Tetris destacado.
+- **Maestría (reglas v2)**: **T-spin** (mini/full) cuando la última acción es
+  una rotación y 3 de las 4 esquinas de la T están ocupadas (paredes y suelo
+  cuentan; el último kick SRS asciende a completo): full 800/1200/1600 y mini
+  200/400 × nivel, y un T-spin sin líneas da 400/100 × nivel. **Back-to-Back**:
+  encadenar Tetris/T-spins multiplica la base por **×1.5**; un clear normal lo
+  rompe. **Perfect Clear**: vaciar el tablero suma +800/1200/1800/2000 × nivel.
+  El resto de la fórmula clásica (líneas + bonus de tipo + combo, todo × nivel)
+  se conserva intacta cuando no aplica ninguna de estas reglas.
 - **Subida de nivel híbrida**: 10 líneas **o 45 s** de juego (lo que llegue
   antes), con tope en el nivel 20. Al subir por líneas el reloj del nivel se
   reinicia y viceversa.
@@ -216,6 +238,15 @@ en `localStorage` (se puede cambiar con **⚙️ Controles**).
 - **Pantalla de ayuda** (se abre sola al arrancar; también con `H` o el botón
   ❓): explica los 7 bloques y todas las ayudas del juego con enfoque móvil y un
   desplegable opcional de teclado. Abrirla durante la partida pausa el juego.
+- **Cartel de nivel compacto en móvil/tableta**: en pantallas compactas o
+  táctiles el cartel de subida de nivel pasa a una píldora de una línea anclada
+  en la franja superior del HUD (el encuadre ya reserva 104 px arriba), en vez
+  del cartel grande al 17 % que tapaba la pieza al aparecer; en escritorio se
+  mantiene el cartel temático.
+- **Resumen final de partida** en el fin de juego: duración, piezas/s, líneas/min,
+  combo máximo, limpiezas por tipo, T-spins, Back-to-Back máximo, Perfect Clears
+  y comparación con tu **récord local** de ese tablero (modo + plataforma,
+  guardado en `localStorage`).
 - Pausa, reinicio y pantalla de fin de juego con puntuación.
 
 ## Arquitectura
@@ -223,11 +254,14 @@ en `localStorage` (se puede cambiar con **⚙️ Controles**).
 ```
 src/
   game/       Lógica pura sin DOM (testeable con vitest)
-    types.ts      Tipos, constantes (líneas/segundos/nivel, tope, powerups caos), colores, puntos
+    types.ts      Tipos, constantes (líneas/segundos/nivel, tope, powerups caos, T-spin/B2B/PC), colores, puntos, RunStats
     pieces.ts     Formas, rotación, kicks SRS, 7-bag
     board.ts      Grid, colisiones, fusión, limpieza
     rng.ts        mulberry32 + semilla (determinismo del modo caos)
-    engine.ts     Estado, gravedad, lock delay, niveles híbridos, gauge, hold, powerups y tormentas caos
+    tspin.ts      Clasificación pura de T-spin (esquinas, beso de pared, último kick)
+    scoring.ts    Puntuación pura de clears (fórmula clásica + T-spin + B2B + Perfect Clear)
+    inputBuffer.ts Buffer de entrada (120 ms): recuerda la acción rechazada y la aplica una vez al spawn
+    engine.ts     Estado, gravedad, lock delay, niveles híbridos, gauge, hold, T-spin/B2B/PC, powerups y tormentas caos
     mutators/     Tormentas del Caos (lógica pura, testeable)
       config.ts     Cadencia, avisos, duración y pool de mutadores
       director.ts   Ciclo aviso→activo→fin + subciclo de viento (RNG con semilla)
@@ -264,8 +298,14 @@ src/
     boardBackdrop.ts Opacidad de la hoja del tablero por escenario (puro, testeado)
   ui/         Entrada con DAS/ARR, gestos de arrastre de la pieza, HUD, previews 2D, preferencias
     feedbackDirector.ts Prioridad de avisos + presupuesto de cámara/fogonazos (puro, testeado)
-    clearSummary.ts    Título y desglose del aviso de clear (puro, testeado)
-    scoreboard.ts      Overlay del Top con pestañas Tradicional/Caos, estados de carga/error/vacío
+    clearSummary.ts    Título y desglose del aviso de clear, T-spin, B2B y Perfect Clear (puro, testeado)
+    levelBannerLayout.ts Colocación del cartel de nivel: centro (escritorio) o píldora superior (móvil/tableta) (puro)
+    dasSettings.ts     Presets y límites de sensibilidad DAS/ARR (puro, testeado)
+    gamepadMap.ts      Mapeo puro del mando (layout estándar) a acciones (testeado)
+    gamepad.ts         Sondeo del mando con Gamepad API (mismas InputActions, DAS/ARR compartido)
+    runSummary.ts      Resumen final de partida: PPS, líneas/min, logros y récord local (puro, testeado)
+    localBest.ts       Récord local por tablero (modo + plataforma) en localStorage
+    scoreboard.ts      Overlay del Top con pestañas Tradicional/Caos y plataforma PC/Móvil, estados de carga/error/vacío
     leaderboardStatus.ts Aviso de API caída en inicio/pausa (nunca oculta el botón)
     levelBannerTheme.ts Fondo/animación del cartel para cada nivel (puro)
   leaderboard/ Compartido cliente/servidor (sin DOM ni Node):
@@ -276,6 +316,7 @@ src/
     player.ts     playerId/apodo en localStorage y UUID con fallback
   platform/   Detección de dispositivo (escritorio/móvil/tableta) y ViewportManager
               (resize/orientation/visualViewport, pixel ratio limitado)
+    platform.ts   GamePlatform (pc/mobile) y su relación con el modo de controles (puro)
   audio/      Efectos sintetizados WebAudio (sin assets), incluido el trueno
     musicConstants.ts  Tonalidad, BPM, umbrales de capas, semillas curadas
     musicRng.ts        RNG determinista (mulberry32) + RNG por compás
@@ -369,19 +410,44 @@ La lógica (`src/game`) no importa three.js ni el DOM: se prueba sin navegador.
 - **Clasificación sin dependencias extra**: las reglas de validación viven en
   `src/leaderboard/rules.ts` y son la MISMA función en el navegador y en el servidor;
   el almacén habla con Upstash por su API REST con `fetch` (sin SDK) y un único
-  handler `api/scores.ts` atiende `GET` y `POST`. **Tradicional y Caos tienen
-  tableros independientes** (un ZSET por modo): el panel muestra una pestaña para
-  cada uno y el envío va al tablero del modo jugado.
+  handler `api/scores.ts` atiende `GET` y `POST`. Cada combinación de **modo ×
+  plataforma × versión de reglas** tiene su propio ZSET y su propio «mejor por
+  jugador» (`tetris:lb:v2:<modo>:<plataforma>`); los tableros v1 se conservan con
+  su clave histórica sin mezclarse.
+- **Eventos discriminados y lógica de maestría pura**: `GameEvent` es una unión
+  discriminada real (sin campos opcionales ambiguos); `game/tspin.ts` y
+  `game/scoring.ts` concentran la clasificación de T-spin y la puntuación (con
+  regresión exacta de la fórmula clásica), y el motor solo orquesta y emite.
+- **Entrada ampliada sin duplicar reglas**: teclado, táctil, arrastre y mando
+  (`ui/gamepad.ts`, mapeo puro en `ui/gamepadMap.ts`) convergen en `InputActions`;
+  el `BufferedInput` (120 ms) es lógica pura sobre el motor y solo recuerda la
+  última acción rechazada. El DAS/ARR se comparte con `AutoShift` y se cambia en
+  caliente desde los ajustes (`ui/dasSettings.ts`).
+- **Cartel de nivel sin tapar el tablero**: `ui/levelBannerLayout.ts` (puro) decide
+  entre el cartel centrado de escritorio y la píldora de la franja superior en
+  móvil/tableta; el HUD aplica `data-placement` y el CSS lo pinta, sin duplicar los
+  umbrales compactos del encuadre.
 
 ## Top de Puntajes (clasificación + API)
 
 El botón **🏆 Top de Puntajes**, destacado justo bajo el título de la pantalla de
-inicio, abre la tabla. Tiene **pestañas independientes para Tradicional y Caos**:
-cada modo guarda y consulta su propio tablero y nunca se mezclan. El panel muestra
-las 50 primeras de cada modo (el almacén conserva 200) e incluye tu mejor puesto. El apodo se recuerda en
+inicio, abre la tabla. Tiene **pestañas independientes para Tradicional y Caos** y
+un **selector de plataforma 💻 PC / 📱 Móvil**: cada combinación de modo y
+plataforma guarda y consulta su propio tablero y nunca se mezclan. La plataforma
+se decide por el **modo de controles** con el que empiezas la partida (teclado y
+ratón ⇒ PC; controles táctiles ⇒ Móvil; tableta ⇒ Móvil) y queda fija para esa
+partida. El panel muestra las 50 primeras de cada tablero (el almacén conserva
+200) e incluye tu mejor puesto. El apodo se recuerda en
 `localStorage`; no hay cuentas, emails ni cookies. Si el API no responde, en la
 pantalla de inicio y en pausa aparece un **aviso** bajo el botón; el botón nunca
 se oculta y el juego sigue funcionando igual.
+
+> **Reglas v2 y migración**: T-spin, Back-to-Back y Perfect Clear cambian la
+> puntuación, así que los tableros llevan `rulesetVersion` (v2) y **no se mezclan
+> con las marcas v1**: la v2 arranca vacía y los tableros v1 quedan archivados en
+> Redis sin mostrarse. Un cliente antiguo cacheado (sin `rulesetVersion` en el
+> envío) sigue validando y guardando en su tablero v1. Claves: v2 usa
+> `tetris:lb:v2:<modo>:<plataforma>`; v1 conserva `tetris:lb:<modo>`.
 
 ### Reglas de entrada
 
@@ -401,11 +467,13 @@ Base: `/api/scores` (mismo origen que el juego; JSON, `Cache-Control: no-store`)
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `GET` | `/api/scores?mode=classic\|chaos&limit=20&playerId=<uuid>` | Tablero del modo + `me` opcional |
+| `GET` | `/api/scores?mode=classic\|chaos&platform=pc\|mobile&limit=20&playerId=<uuid>` | Tablero del modo y plataforma + `me` opcional |
 | `POST` | `/api/scores` | Guarda una partida terminada |
 
-`mode` selecciona el tablero (Tradicional o Caos); el juego consulta y envía el
-modo que se está jugando.
+`mode` selecciona el tablero (Tradicional o Caos) y `platform` la plataforma
+(`pc` o `mobile`; si falta se asume `pc`); el juego consulta y envía el modo y
+la plataforma que se está jugando. La respuesta incluye `mode`, `platform` y
+`rulesetVersion`.
 
 ```json
 {
@@ -418,7 +486,9 @@ modo que se está jugando.
   "lines": 84,
   "startLevel": 1,
   "durationMs": 512000,
-  "seed": 123456789
+  "seed": 123456789,
+  "rulesetVersion": 2,
+  "platform": "pc"
 }
 ```
 
@@ -432,6 +502,12 @@ DevTools. La validación y el rate limit frenan abusos triviales, no a un trampo
 decidido; la verificación real exigiría reejecutar la partida en el servidor (el modo
 Tradicional usa `Math.random`, no es reproducible). Si el abuso aparece, el siguiente
 paso previsto es un ticket de partida firmado con HMAC al empezar.
+
+- **Envío v2**: `rulesetVersion: 2` y `platform` (`pc` o `mobile`) son obligatorios;
+  con `rulesetVersion` la versión debe ser la vigente y la plataforma válida
+  (`invalid_field` si no). Sin `rulesetVersion` se valida como cliente v1 (tablero
+  archivado). La cota de coherencia puntos/duración sube a 40 000 pts/s para
+  admitir T-spin × B2B a niveles altos.
 
 ## Decisiones visuales
 

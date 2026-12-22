@@ -1,4 +1,4 @@
-export type SoundName = 'move' | 'rotate' | 'lock' | 'clear' | 'tetris' | 'levelup' | 'harddrop' | 'hold' | 'gameover' | 'pause' | 'thunder' | 'explosion' | 'wind' | 'drill' | 'junk' | 'quake' | 'debris';
+export type SoundName = 'move' | 'rotate' | 'lock' | 'clear' | 'tetris' | 'tspin' | 'perfectclear' | 'levelup' | 'harddrop' | 'hold' | 'gameover' | 'pause' | 'thunder' | 'explosion' | 'wind' | 'drill' | 'junk' | 'quake' | 'debris';
 export class SoundFX {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -52,6 +52,8 @@ export class SoundFX {
       case 'harddrop': this.tone(480, 0.12, 'sawtooth', 0.5, 0, -320); this.tone(120, 0.14, 'triangle', 0.9, 0.02); break;
       case 'clear': { const base = 440 + lines * 110; this.tone(base, 0.12, 'square', 0.5); this.tone(base * 1.335, 0.14, 'square', 0.5, 0.08); break; }
       case 'tetris': { const seq = [523, 659, 784, 1046]; seq.forEach((f, i) => this.tone(f, 0.16, 'square', 0.55, i * 0.09)); break; }
+      case 'tspin': { const seq = [784, 988, 1175]; seq.forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.55, i * 0.06)); break; }
+      case 'perfectclear': { const seq = [523, 659, 784, 1046, 1318, 1568]; seq.forEach((f, i) => this.tone(f, 0.16, 'square', 0.5, i * 0.075)); break; }
       case 'levelup': { const seq = [392, 523, 659, 784, 1046, 1318]; seq.forEach((f, i) => this.tone(f, 0.14, 'triangle', 0.6, i * 0.07)); break; }
       case 'hold': this.tone(300, 0.08, 'sine', 0.6, 0, 150); break;
       case 'pause': this.tone(260, 0.1, 'sine', 0.5); break;

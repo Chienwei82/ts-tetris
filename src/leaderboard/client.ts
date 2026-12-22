@@ -1,4 +1,4 @@
-import type { ApiErrorBody, LeaderboardResponse, ScoreSubmission, SubmitScoreResponse } from './types.js';
+import type { ApiErrorBody, GamePlatform, LeaderboardResponse, ScoreSubmission, SubmitScoreResponse } from './types.js';
 import { DEFAULT_BOARD_LIMIT, MAX_BOARD_LIMIT } from './types.js';
 import type { GameMode } from '../game/types.js';
 
@@ -60,12 +60,13 @@ async function requestJson<T>(url: string, init: RequestInit, timeoutMs = DEFAUL
   }
 }
 
-/** Ranking del modo pedido (nunca mezcla Tradicional y Caos). */
+/** Ranking del tablero pedido (modo × plataforma; nunca los mezcla). */
 export async function fetchLeaderboard(
   mode: GameMode,
+  platform: GamePlatform,
   options: { playerId?: string; limit?: number; timeoutMs?: number } = {}
 ): Promise<LeaderboardResponse> {
-  const params = new URLSearchParams({ mode });
+  const params = new URLSearchParams({ mode, platform });
   params.set('limit', String(Math.min(MAX_BOARD_LIMIT, Math.max(1, options.limit ?? DEFAULT_BOARD_LIMIT))));
   if (options.playerId) params.set('playerId', options.playerId);
   const body = await requestJson<unknown>(API_PATH + '?' + params.toString(), { method: 'GET' }, options.timeoutMs);

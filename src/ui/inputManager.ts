@@ -1,18 +1,22 @@
 import type { InputActions } from './input.js';
 import { InputController } from './input.js';
+import { GamepadController } from './gamepad.js';
+import type { GamepadProvider } from './gamepad.js';
 import { PieceDrag } from './pieceDrag.js';
 import type { ControlMode } from './settings.js';
+import type { ShiftTiming } from './dasSettings.js';
 import { TouchControls } from './touchControls.js';
 
 /**
- * Capa unificada de entrada: el teclado, los botones táctiles y el arrastre de
- * la pieza sobre el canvas producen las mismas `InputActions`, de modo que la
- * lógica de la app no conoce el origen. El teclado sigue activo en modo táctil
- * (híbridos con teclado físico).
+ * Capa unificada de entrada: el teclado, los botones táctiles, el arrastre de
+ * la pieza sobre el canvas y un mando producen las mismas `InputActions`, de
+ * modo que la lógica de la app no conoce el origen. El teclado sigue activo en
+ * modo táctil (híbridos con teclado físico).
  */
 export class InputManager {
   private readonly keyboard: InputController;
   private readonly touch: TouchControls;
+  private readonly gamepad: GamepadController;
   private readonly pieceDrag: PieceDrag;
   private mode: ControlMode = 'desktop';
 
@@ -20,11 +24,18 @@ export class InputManager {
     actions: InputActions,
     touchRoot: HTMLElement,
     dragRoot: HTMLElement,
-    cellPx: () => { x: number; y: number }
+    cellPx: () => { x: number; y: number },
+    timing: ShiftTiming = { dasSec: 0.15, arrSec: 0.045 },
+    gamepadProvider?: GamepadProvider
   ) {
-    this.keyboard = new InputController(actions);
-    this.touch = new TouchControls(touchRoot, actions);
+    this.keyboard = new InputController(actions, timing);
+    this.touch = new TouchControls(touchRoot, actions, timing);
     this.touch.setVisible(false);
+    this.gamepad = new GamepadController(
+      actions,
+      timing,
+      gamepadProvider ?? (() => (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []))
+    );
     this.pieceDrag = new PieceDrag(dragRoot, actions, cellPx);
     this.pieceDrag.setEnabled(false);
   }
@@ -38,24 +49,39 @@ export class InputManager {
 
   getMode(): ControlMode { return this.mode; }
 
-  /** Silencia el teclado mientras un diálogo modal captura la interacción. */
-  setEnabled(enabled: boolean): void { this.keyboard.setEnabled(enabled); }
+  /** Ajusta el DAS/ARR de teclado, táctil y mando a la vez. */
+  setDasTiming(dasMs: number, arrMs: number): void {
+    const dasSec = Math.max(0, dasMs) / 1000;
+    const arrSec = Math.max(0.008, arrMs) / 1000;
+    this.keyboard.setTiming(dasSec, arrSec);
+    this.touch.setTiming(dasSec, arrSec);
+    this.gamepad.setTiming(dasSec, arrSec);
+  }
 
-  /** Call each frame for auto-shift. */
+  /** Silencia teclado y mando mientras un diálogo modal captura la interacción. */
+  setEnabled(enabled: boolean): void {
+    this.keyboard.setEnabled(enabled);
+    this.gamepad.setEnabled(enabled);
+  }
+
+  /** Call each frame for auto-shift and gamepad polling. */
   update(dt: number): void {
     this.keyboard.update(dt);
     if (this.mode === 'touch') this.touch.update(dt);
+    this.gamepad.update(dt);
   }
 
   releaseAll(): void {
     this.keyboard.releaseAll();
     this.touch.releaseAll();
+    this.gamepad.releaseAll();
     this.pieceDrag.cancel();
   }
 
   dispose(): void {
     this.keyboard.dispose();
     this.touch.dispose();
+    this.gamepad.dispose();
     this.pieceDrag.dispose();
   }
 }

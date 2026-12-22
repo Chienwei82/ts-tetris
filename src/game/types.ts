@@ -36,26 +36,24 @@ export interface GameResult {
   seed?: number;
 }
 
-export type GameEventType =
-  | 'move'
-  | 'rotate'
-  | 'lock'
-  | 'clear'
-  | 'harddrop'
-  | 'levelup'
-  | 'gameover'
-  | 'hold'
-  | 'combo'
-  | 'bomb'
-  | 'bolt'
-  | 'drill'
-  | 'junk'
-  | 'lightning'
-  | 'hail'
-  | 'drill-strike';
-
 export type ClearType = 'single' | 'double' | 'triple' | 'tetris';
+export type TSpinKind = 'none' | 'mini' | 'full';
 
+/** Unión discriminada de todo lo que el motor comunica a la vista. */
+export interface GameEventMove { type: 'move' }
+export interface GameEventRotate { type: 'rotate' }
+export interface GameEventLock { type: 'lock'; cells: Vec2[] }
+/** Nueva pieza en juego (tras el spawn o un swap de la reserva). */
+export interface GameEventSpawn { type: 'spawn' }
+export interface GameEventHold { type: 'hold' }
+export interface GameEventHardDrop {
+  type: 'harddrop';
+  cells: Vec2[];
+  /** Filas recorridas en la caída instantánea. */
+  distance: number;
+}
+export interface GameEventLevelUp { type: 'levelup'; level: number }
+export interface GameEventGameOver { type: 'gameover'; scoreGained: number }
 export interface GameEventClear {
   type: 'clear';
   /** Número de líneas limpiadas (1-4). */
@@ -64,16 +62,21 @@ export interface GameEventClear {
   clearType: ClearType;
   /** Filas limpiadas (índices base-abajo). */
   rows: number[];
-  /** Celdas afectadas. */
+  /** Celdas de la pieza que provocó el clear. */
   cells: Vec2[];
-  /** Puntos ganados en esta jugada (ya incluye bonus de tipo y combo). */
+  /** Puntos ganados en esta jugada (base × nivel + B2B + combo + Perfect Clear). */
   scoreGained: number;
   /** Nivel tras el clear. */
   level: number;
   /** Racha de combo actual (0 si no hay racha activa). */
   comboCount: number;
+  /** Clasificación T-spin de la pieza fijada ('none' si no lo es). */
+  tSpin: TSpinKind;
+  /** Longitud de la racha Back-to-Back tras este clear (0 = sin racha). */
+  b2b: number;
+  /** El tablero queda vacío tras limpiar. */
+  perfectClear: boolean;
 }
-
 export interface GameEventCombo {
   type: 'combo';
   /** Racha de combo actual. */
@@ -81,9 +84,33 @@ export interface GameEventCombo {
   /** Puntos de bono de combo otorgados en esta jugada. */
   comboBonus: number;
   /** Nivel actual. */
-  level?: number;
+  level: number;
 }
-
+/** T-spin que no limpia líneas: puntúa por sí solo y no rompe la racha de clear. */
+export interface GameEventTSpin {
+  type: 'tspin';
+  kind: Exclude<TSpinKind, 'none'>;
+  scoreGained: number;
+}
+export interface GameEventBomb {
+  type: 'bomb';
+  rows: number[];
+  cells: Vec2[];
+}
+export interface GameEventBolt {
+  type: 'bolt';
+  rows: number[];
+  cells: Vec2[];
+}
+export interface GameEventDrill {
+  type: 'drill';
+  /** Celdas destruidas por el taladro. */
+  cells: Vec2[];
+}
+export interface GameEventJunk {
+  type: 'junk';
+  cells: Vec2[];
+}
 export interface GameEventLightning {
   type: 'lightning';
   /** Celdas destruidas por el relámpago. */
@@ -94,34 +121,35 @@ export interface GameEventHail {
   /** Columnas objetivo del granizo. */
   columns: number[];
 }
-export interface GameEventDrill {
-  type: 'drill';
+export interface GameEventDrillStrike {
+  type: 'drill-strike';
   /** Columna perforada. */
   column: number;
   /** Celdas convertidas en roca roja. */
   cells: Vec2[];
 }
 
-export type GameEventMutator = GameEventLightning | GameEventHail | GameEventDrill;
+export type GameEvent =
+  | GameEventMove
+  | GameEventRotate
+  | GameEventLock
+  | GameEventSpawn
+  | GameEventHold
+  | GameEventHardDrop
+  | GameEventLevelUp
+  | GameEventGameOver
+  | GameEventClear
+  | GameEventCombo
+  | GameEventTSpin
+  | GameEventBomb
+  | GameEventBolt
+  | GameEventDrill
+  | GameEventJunk
+  | GameEventLightning
+  | GameEventHail
+  | GameEventDrillStrike;
 
-export interface GameEvent {
-  type: GameEventType;
-  lines?: number;
-  cells?: Vec2[];
-  rows?: number[];
-  columns?: number[];
-  column?: number;
-  scoreGained?: number;
-  level?: number;
-  /** Filas recorridas en una caída instantánea (solo evento 'harddrop'). */
-  distance?: number;
-  /** Tipo de clear (solo en eventos 'clear'). */
-  clearType?: ClearType;
-  /** Racha de combo actual (solo en eventos 'clear' y 'combo'). */
-  comboCount?: number;
-  /** Puntos de bono de combo (solo en eventos 'combo'). */
-  comboBonus?: number;
-}
+export type GameEventType = GameEvent['type'];
 
 /** Bonus adicional por tipo de clear (sumado a LINE_POINTS antes de multiplicar por nivel). */
 export const CLEAR_TYPE_BONUS: Record<ClearType, number> = {
@@ -177,6 +205,44 @@ export const PIECE_COLORS: Record<PieceKind, number> = {
 };
 
 export const LINE_POINTS = [0, 100, 300, 500, 800] as const;
+
+/** Puntos de un T-spin con líneas (× nivel). Mini no puede pasar de 2 líneas. */
+export const TSPIN_POINTS: { mini: readonly number[]; full: readonly number[] } = {
+  mini: [0, 200, 400],
+  full: [0, 800, 1200, 1600]
+};
+/** Puntos de un T-spin sin líneas (× nivel). */
+export const TSPIN_NO_LINES: { mini: number; full: number } = { mini: 100, full: 400 };
+/** Extra de los clears difíciles encadenados (Back-to-Back): base × 1.5. */
+export const B2B_MULTIPLIER = 1.5;
+/** Puntos de Perfect Clear por líneas limpiadas (× nivel). */
+export const PERFECT_CLEAR_POINTS = [0, 800, 1200, 1800, 2000] as const;
+
+/** Estadísticas acumuladas de la partida (resumen final). */
+export interface RunStats {
+  /** Piezas fijadas (incluye los powerups consumidos). */
+  pieces: number;
+  clears: Record<ClearType, number>;
+  tspins: { mini: number; full: number };
+  maxCombo: number;
+  maxB2b: number;
+  perfectClears: number;
+  holds: number;
+  hardDrops: number;
+}
+
+export function emptyRunStats(): RunStats {
+  return {
+    pieces: 0,
+    clears: { single: 0, double: 0, triple: 0, tetris: 0 },
+    tspins: { mini: 0, full: 0 },
+    maxCombo: 0,
+    maxB2b: 0,
+    perfectClears: 0,
+    holds: 0,
+    hardDrops: 0
+  };
+}
 
 /** Lines needed to advance one level (classic rule). */
 export const LINES_PER_LEVEL = 10;

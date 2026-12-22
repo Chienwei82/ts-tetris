@@ -3,10 +3,13 @@ import { isGameMode, isUuid, toPublicEntry, validateSubmission } from '../src/le
 import {
   DEFAULT_BOARD_LIMIT,
   MAX_BOARD_LIMIT,
-  MAX_ENTRIES_KEPT
+  MAX_ENTRIES_KEPT,
+  RULESET_VERSION,
+  isGamePlatform
 } from '../src/leaderboard/types.js';
 import type {
   GameMode,
+  LeaderboardBoard,
   LeaderboardResponse,
   PersonalBest,
   StoredScoreEntry,
@@ -21,6 +24,8 @@ export const READ_LIMIT_PER_MINUTE = 60;
 
 export interface BoardCommand {
   mode: unknown;
+  /** `pc` o `mobile`; si falta se usa `pc` (clientes anteriores a la v2). */
+  platform?: unknown;
   limit: unknown;
   playerId: unknown;
   ipHash: string;
@@ -57,20 +62,29 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
     if (!isGameMode(command.mode)) {
       throw new ApiError(400, 'invalid_field', 'El modo debe ser "classic" o "chaos".', 'mode');
     }
+    const rawPlatform = command.platform === undefined || command.platform === null || command.platform === ''
+      ? 'pc'
+      : command.platform;
+    if (!isGamePlatform(rawPlatform)) {
+      throw new ApiError(400, 'invalid_field', 'La plataforma debe ser "pc" o "mobile".', 'platform');
+    }
     const hits = await store.bumpRateLimit('read', command.ipHash);
     if (hits > READ_LIMIT_PER_MINUTE) {
       throw new ApiError(429, 'rate_limited', 'Demasiadas consultas. Espera un minuto y reinténtalo.');
     }
     const mode: GameMode = command.mode;
+    const boardRef: LeaderboardBoard = { mode, platform: rawPlatform, rulesetVersion: RULESET_VERSION };
     const limit = parseLimit(command.limit);
-    const page = await store.top(mode, limit);
+    const page = await store.top(boardRef, limit);
     const response: LeaderboardResponse = {
       mode,
+      platform: boardRef.platform,
+      rulesetVersion: RULESET_VERSION,
       total: page.total,
       entries: page.entries.map(toPublicEntry)
     };
     if (isUuid(command.playerId)) {
-      const best = await store.best(command.playerId, mode);
+      const best = await store.best(command.playerId, boardRef);
       if (best) response.me = { rank: best.rank, entry: toPublicEntry(best.entry) };
     }
     return response;
@@ -97,6 +111,8 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
       id: newEntryId(),
       nickname: value.nickname,
       mode: value.mode,
+      platform: value.platform ?? 'pc',
+      rulesetVersion: value.rulesetVersion ?? 1,
       score: value.score,
       level: value.level,
       lines: value.lines,
@@ -106,6 +122,11 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
     };
     if (value.seed !== undefined) entry.seed = value.seed;
 
+    const boardRef: LeaderboardBoard = {
+      mode: entry.mode,
+      platform: entry.platform,
+      rulesetVersion: entry.rulesetVersion
+    };
     const saved = await store.save(entry, MAX_ENTRIES_KEPT);
     const personalBest: PersonalBest = {
       score: saved.personalBestScore,
@@ -114,7 +135,7 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
     };
     // Si no mejoró, completamos el puesto real de su mejor marca anterior.
     if (!saved.improved && saved.personalBestEntryId !== '') {
-      const previous = await store.best(value.playerId, value.mode);
+      const previous = await store.best(value.playerId, boardRef);
       if (previous) {
         personalBest.score = previous.entry.score;
         personalBest.rank = previous.rank;

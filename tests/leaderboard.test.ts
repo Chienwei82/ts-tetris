@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { GameMode, StoredScoreEntry } from '../src/leaderboard/types.js';
+import { RULESET_VERSION } from '../src/leaderboard/types.js';
+import type { GameMode, GamePlatform, LeaderboardBoard, StoredScoreEntry } from '../src/leaderboard/types.js';
 import {
   compareScoreEntries,
   isValidNickname,
@@ -27,6 +28,8 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
     lines: 40,
     startLevel: 1,
     durationMs: 120_000,
+    rulesetVersion: RULESET_VERSION,
+    platform: 'pc',
     ...overrides
   };
 }
@@ -34,13 +37,24 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
 /** Doble en memoria del almacén: el servicio se prueba sin red ni Upstash. */
 class MemoryStore implements LeaderboardStore {
   readonly entries = new Map<string, StoredScoreEntry>();
-  readonly scores: Record<GameMode, Map<string, number>> = { classic: new Map(), chaos: new Map() };
+  readonly scores = new Map<string, Map<string, number>>();
   readonly bests = new Map<string, { score: number; id: string }>();
   readonly runs = new Set<string>();
   readonly counters = new Map<string, number>();
 
-  private sorted(mode: GameMode): StoredScoreEntry[] {
-    return [...this.scores[mode].keys()]
+  private boardKey(b: { mode: GameMode; platform: GamePlatform; rulesetVersion: number }): string {
+    return b.mode + ':' + b.platform + ':' + b.rulesetVersion;
+  }
+
+  private scoreMap(b: { mode: GameMode; platform: GamePlatform; rulesetVersion: number }): Map<string, number> {
+    const key = this.boardKey(b);
+    let map = this.scores.get(key);
+    if (!map) { map = new Map(); this.scores.set(key, map); }
+    return map;
+  }
+
+  private sorted(bd: LeaderboardBoard): StoredScoreEntry[] {
+    return [...this.scoreMap(bd).keys()]
       .map((id) => this.entries.get(id))
       .filter((entry): entry is StoredScoreEntry => entry !== undefined)
       .sort(compareScoreEntries);
@@ -48,17 +62,17 @@ class MemoryStore implements LeaderboardStore {
 
   async save(entry: StoredScoreEntry, maxEntries: number): Promise<SaveResult> {
     this.entries.set(entry.id, entry);
-    this.scores[entry.mode].set(entry.id, entry.score);
-    const bestKey = entry.playerId + ':' + entry.mode;
+    this.scoreMap(entry).set(entry.id, entry.score);
+    const bestKey = entry.playerId + ':' + this.boardKey(entry);
     const previous = this.bests.get(bestKey);
     const improved = entry.score > (previous?.score ?? 0);
     if (improved) this.bests.set(bestKey, { score: entry.score, id: entry.id });
 
-    const order = this.sorted(entry.mode);
+    const order = this.sorted(entry);
     const index = order.findIndex((candidate) => candidate.id === entry.id);
     for (const stale of order.slice(maxEntries)) {
       this.entries.delete(stale.id);
-      this.scores[entry.mode].delete(stale.id);
+      this.scoreMap(entry).delete(stale.id);
     }
     return {
       rank: index >= 0 && index < maxEntries ? index + 1 : null,
@@ -69,16 +83,17 @@ class MemoryStore implements LeaderboardStore {
     };
   }
 
-  async top(mode: GameMode, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }> {
-    return { entries: this.sorted(mode).slice(0, limit), total: this.scores[mode].size };
+  async top(bd: LeaderboardBoard, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }> {
+    const order = this.sorted(bd);
+    return { entries: order.slice(0, limit), total: order.length };
   }
 
-  async best(playerId: string, mode: GameMode): Promise<{ entry: StoredScoreEntry; rank: number | null } | null> {
-    const best = this.bests.get(playerId + ':' + mode);
+  async best(playerId: string, bd: LeaderboardBoard): Promise<{ entry: StoredScoreEntry; rank: number | null } | null> {
+    const best = this.bests.get(playerId + ':' + this.boardKey(bd));
     if (!best) return null;
     const entry = this.entries.get(best.id);
     if (!entry) return null;
-    const index = this.sorted(mode).findIndex((candidate) => candidate.id === best.id);
+    const index = this.sorted(bd).findIndex((candidate) => candidate.id === best.id);
     return { entry, rank: index < 0 ? null : index + 1 };
   }
 
@@ -147,6 +162,27 @@ describe('reglas de clasificación', () => {
     expect(result.value.nickname).toBe('David');
     expect(result.value.mode).toBe('classic');
     expect(result.value.seed).toBe(42);
+    expect(result.value.rulesetVersion).toBe(RULESET_VERSION);
+    expect(result.value.platform).toBe('pc');
+  });
+
+  it('trata como v1 un envío sin rulesetVersion (clientes antiguos)', () => {
+    const legacy = payload({ rulesetVersion: undefined, platform: undefined });
+    delete legacy.rulesetVersion;
+    delete legacy.platform;
+    const result = validateSubmission(legacy);
+    if (!result.ok) throw new Error(result.message);
+    expect(result.value.rulesetVersion).toBe(1);
+    expect(result.value.platform).toBeUndefined();
+  });
+
+  it('exige plataforma válida y la versión vigente cuando llega rulesetVersion', () => {
+    expect(rejectionOf(payload({ platform: undefined }))).toEqual({ code: 'invalid_field', field: 'platform' });
+    expect(rejectionOf(payload({ platform: 'consola' }))).toEqual({ code: 'invalid_field', field: 'platform' });
+    expect(rejectionOf(payload({ rulesetVersion: 99 }))).toEqual({ code: 'invalid_field', field: 'rulesetVersion' });
+    const mobile = validateSubmission(payload({ platform: 'mobile' }));
+    expect(mobile.ok).toBe(true);
+    if (mobile.ok) expect(mobile.value.platform).toBe('mobile');
   });
 
   it('rechaza identificadores, modos y números inválidos', () => {
@@ -171,7 +207,15 @@ describe('reglas de clasificación', () => {
   });
 
   it('ordena por puntos y, a igualdad, por antigüedad', () => {
-    const base = { nickname: 'A', mode: 'classic' as GameMode, level: 1, lines: 0, startLevel: 1 };
+    const base = {
+      nickname: 'A',
+      mode: 'classic' as GameMode,
+      platform: 'pc' as GamePlatform,
+      rulesetVersion: RULESET_VERSION,
+      level: 1,
+      lines: 0,
+      startLevel: 1
+    };
     const entries = [
       { ...base, id: 'b', score: 100, createdAt: '2026-01-01T00:00:00.000Z' },
       { ...base, id: 'c', score: 300, createdAt: '2026-01-02T00:00:00.000Z' },
@@ -228,6 +272,48 @@ describe('servicio de clasificación', () => {
     expect(classic.entries[0]?.mode).toBe('classic');
     expect(chaos.entries[0]?.mode).toBe('chaos');
     expect(chaos.entries[0]?.score).toBe(30_000);
+  });
+
+  it('separa PC y Móvil en tableros independientes', async () => {
+    const store = new MemoryStore();
+    const service = serviceWith(store);
+    await service.submit({ payload: payload({ platform: 'pc', score: 12_000 }), ipHash: 'ip-a' });
+    await service.submit({ payload: payload({ platform: 'mobile', runId: RUN_2, score: 8_000 }), ipHash: 'ip-a' });
+    const pc = await service.board({ mode: 'classic', platform: 'pc', limit: 10, playerId: PLAYER, ipHash: 'ip-c' });
+    const mobile = await service.board({ mode: 'classic', platform: 'mobile', limit: 10, playerId: PLAYER, ipHash: 'ip-c' });
+    expect(pc.platform).toBe('pc');
+    expect(pc.rulesetVersion).toBe(RULESET_VERSION);
+    expect(pc.entries).toHaveLength(1);
+    expect(pc.entries[0]?.score).toBe(12_000);
+    expect(mobile.entries).toHaveLength(1);
+    expect(mobile.entries[0]?.score).toBe(8_000);
+    expect(mobile.entries[0]?.platform).toBe('mobile');
+    // La mejor marca personal también es por tablero.
+    expect(pc.me?.entry.score).toBe(12_000);
+    expect(mobile.me?.entry.score).toBe(8_000);
+  });
+
+  it('los clientes antiguos (v1) siguen enviando a su tablero archivado', async () => {
+    const store = new MemoryStore();
+    const service = serviceWith(store);
+    const legacy = payload({ rulesetVersion: undefined, platform: undefined });
+    delete legacy.rulesetVersion;
+    delete legacy.platform;
+    const saved = await service.submit({ payload: legacy, ipHash: 'ip-a' });
+    expect(saved.ranked).toBe(true);
+    expect(saved.entry.rulesetVersion).toBe(1);
+    // El tablero v2 vigente no mezcla marcas viejas.
+    const current = await service.board({ mode: 'classic', platform: 'pc', limit: 10, playerId: undefined, ipHash: 'ip-c' });
+    expect(current.entries).toHaveLength(0);
+    expect(current.rulesetVersion).toBe(RULESET_VERSION);
+  });
+
+  it('rechaza una plataforma desconocida en la consulta', async () => {
+    const store = new MemoryStore();
+    const service = serviceWith(store);
+    const error = await apiRejection(service.board({ mode: 'classic', platform: 'consola', limit: 10, playerId: undefined, ipHash: 'ip-d' }));
+    expect(error.status).toBe(400);
+    expect(error.code).toBe('invalid_field');
   });
 
   it('devuelve mi mejor marca cuando llega playerId', async () => {

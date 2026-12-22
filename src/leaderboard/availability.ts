@@ -1,5 +1,5 @@
 import { fetchLeaderboard, LeaderboardError } from './client.js';
-import type { GameMode } from './types.js';
+import type { GameMode, GamePlatform } from './types.js';
 
 /** Resultado de la sonda de disponibilidad del API. */
 export interface LeaderboardAvailability {
@@ -32,9 +32,9 @@ export function describeLeaderboardError(error: unknown): LeaderboardAvailabilit
 }
 
 /** Sonda ligera: reutiliza el GET del tablero pidiendo una sola fila. */
-export async function checkLeaderboardAvailability(mode: GameMode): Promise<LeaderboardAvailability> {
+export async function checkLeaderboardAvailability(mode: GameMode, platform: GamePlatform = 'pc'): Promise<LeaderboardAvailability> {
   try {
-    await fetchLeaderboard(mode, { limit: 1, timeoutMs: AVAILABILITY_TIMEOUT_MS });
+    await fetchLeaderboard(mode, platform, { limit: 1, timeoutMs: AVAILABILITY_TIMEOUT_MS });
     return { available: true, message: '' };
   } catch (error) {
     return describeLeaderboardError(error);

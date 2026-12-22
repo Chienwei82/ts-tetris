@@ -1,5 +1,5 @@
 import { compareScoreEntries } from '../src/leaderboard/rules.js';
-import type { GameMode, StoredScoreEntry } from '../src/leaderboard/types.js';
+import type { GameMode, GamePlatform, LeaderboardBoard, StoredScoreEntry } from '../src/leaderboard/types.js';
 import type { RedisClient, RedisCommand } from './redis.js';
 
 /** Resultado de guardar una partida. */
@@ -16,8 +16,8 @@ export interface SaveResult {
 /** Semántica del almacén: el servicio no conoce Redis y los tests usan un doble. */
 export interface LeaderboardStore {
   save(entry: StoredScoreEntry, maxEntries: number): Promise<SaveResult>;
-  top(mode: GameMode, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }>;
-  best(playerId: string, mode: GameMode): Promise<{ entry: StoredScoreEntry; rank: number | null } | null>;
+  top(board: LeaderboardBoard, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }>;
+  best(playerId: string, board: LeaderboardBoard): Promise<{ entry: StoredScoreEntry; rank: number | null } | null>;
   /** `true` si el runId es nuevo (SET NX); `false` si ya se usó. */
   claimRun(runId: string): Promise<boolean>;
   /** Incrementa el contador y devuelve el valor actual (1 = primer hit). */
@@ -30,7 +30,21 @@ const RUN_TTL_SECONDS = 24 * 60 * 60;
 const RATE_LIMIT_SCRIPT =
   "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return n";
 
-export function leaderboardKey(mode: GameMode): string { return PREFIX + 'lb:' + mode; }
+/**
+ * Clave del tablero. La v1 conserva su formato histórico (`tetris:lb:<modo>`,
+ * sin plataforma) para no romper clientes antiguos; desde la v2 cada tablero
+ * va aislado por versión de reglas, modo y plataforma (PC/Móvil).
+ */
+export function leaderboardKey(board: { mode: GameMode; platform: GamePlatform; rulesetVersion: number }): string {
+  if (board.rulesetVersion <= 1) return PREFIX + 'lb:' + board.mode;
+  return PREFIX + 'lb:v' + board.rulesetVersion + ':' + board.mode + ':' + board.platform;
+}
+
+/** Prefijo de los campos de mejor marca personal en el hash del jugador. */
+export function boardFieldPrefix(board: { mode: GameMode; platform: GamePlatform; rulesetVersion: number }): string {
+  if (board.rulesetVersion <= 1) return 'best:' + board.mode;
+  return 'best:v' + board.rulesetVersion + ':' + board.mode + ':' + board.platform;
+}
 export function entryKey(id: string): string { return PREFIX + 'entry:' + id; }
 export function playerKey(id: string): string { return PREFIX + 'player:' + id; }
 export function runKey(id: string): string { return PREFIX + 'run:' + id; }
@@ -85,10 +99,14 @@ function parseEntry(value: unknown): StoredScoreEntry | null {
   const lines = num(hash.lines);
   const startLevel = num(hash.startLevel);
   if (score === null || level === null || lines === null || startLevel === null) return null;
+  const platform: GamePlatform = hash.platform === 'mobile' ? 'mobile' : 'pc';
+  const rulesetVersion = num(hash.rulesetVersion) ?? 1;
   const entry: StoredScoreEntry = {
     id,
     nickname,
     mode,
+    platform,
+    rulesetVersion,
     score,
     level,
     lines,
@@ -106,6 +124,8 @@ function hashFields(entry: StoredScoreEntry): (string | number)[] {
     'id', entry.id,
     'nickname', entry.nickname,
     'mode', entry.mode,
+    'platform', entry.platform,
+    'rulesetVersion', entry.rulesetVersion,
     'score', entry.score,
     'level', entry.level,
     'lines', entry.lines,
@@ -125,9 +145,10 @@ export class RedisLeaderboardStore implements LeaderboardStore {
   }
 
   async save(entry: StoredScoreEntry, maxEntries: number): Promise<SaveResult> {
-    const lb = leaderboardKey(entry.mode);
-    const bestScoreField = 'best:' + entry.mode + ':score';
-    const bestIdField = 'best:' + entry.mode + ':id';
+    const lb = leaderboardKey(entry);
+    const fieldPrefix = boardFieldPrefix(entry);
+    const bestScoreField = fieldPrefix + ':score';
+    const bestIdField = fieldPrefix + ':id';
 
     // Todo en un pipeline ordenado: el ZREVRANK ya ve el ZADD anterior.
     const first = await this.redis.pipeline([
@@ -178,8 +199,8 @@ export class RedisLeaderboardStore implements LeaderboardStore {
     };
   }
 
-  async top(mode: GameMode, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }> {
-    const lb = leaderboardKey(mode);
+  async top(board: LeaderboardBoard, limit: number): Promise<{ entries: StoredScoreEntry[]; total: number }> {
+    const lb = leaderboardKey(board);
     const head = await this.redis.pipeline([
       ['ZREVRANGE', lb, '0', String(Math.max(0, limit - 1))],
       ['ZCARD', lb]
@@ -196,14 +217,14 @@ export class RedisLeaderboardStore implements LeaderboardStore {
     return { entries, total };
   }
 
-  async best(playerId: string, mode: GameMode): Promise<{ entry: StoredScoreEntry; rank: number | null } | null> {
+  async best(playerId: string, board: LeaderboardBoard): Promise<{ entry: StoredScoreEntry; rank: number | null } | null> {
     const id = text(await this.redis.command<unknown>([
-      'HGET', playerKey(playerId), 'best:' + mode + ':id'
+      'HGET', playerKey(playerId), boardFieldPrefix(board) + ':id'
     ]));
     if (!id) return null;
     const entry = parseEntry(await this.redis.command<unknown>(['HGETALL', entryKey(id)]));
     if (!entry) return null;
-    const rawRank = num(await this.redis.command<unknown>(['ZREVRANK', leaderboardKey(mode), id]));
+    const rawRank = num(await this.redis.command<unknown>(['ZREVRANK', leaderboardKey(board), id]));
     return { entry, rank: rawRank === null ? null : rawRank + 1 };
   }
 

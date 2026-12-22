@@ -61,6 +61,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     if (req.method === 'GET') {
       const body = await service.board({
         mode: firstValue(req.query.mode as string | string[] | undefined),
+        platform: firstValue(req.query.platform as string | string[] | undefined),
         limit: firstValue(req.query.limit as string | string[] | undefined),
         playerId: firstValue(req.query.playerId as string | string[] | undefined),
         ipHash: clientIpHash(req)

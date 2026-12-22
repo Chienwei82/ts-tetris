@@ -1,6 +1,8 @@
 import './styles.css';
 import * as THREE from 'three';
 import { TetrisEngine } from './game/engine.js';
+import { BufferedInput } from './game/inputBuffer.js';
+import type { BufferedAction } from './game/inputBuffer.js';
 import { CLEAR_TYPE_COLOR, COLS, JUNK_COLOR, LINES_PER_LEVEL, MAX_LEVEL, PIECE_COLORS, SECONDS_PER_LEVEL, TOTAL_ROWS, VISIBLE_ROWS } from './game/types.js';
 import type { GameEvent, GameMode, LevelProgress, PieceKind } from './game/types.js';
 import type { IntensitySignals } from './audio/intensityTracker.js';
@@ -33,16 +35,22 @@ import { normalizeGenre } from './audio/genreRegistry.js';
 import { detectDevice } from './platform/device.js';
 import { FrameLimiter } from './platform/frameLimiter.js';
 import { ViewportManager } from './platform/viewport.js';
+import { platformFromControlMode, platformLabel } from './platform/platform.js';
+import type { GamePlatform } from './platform/platform.js';
 import { InputManager } from './ui/inputManager.js';
+import { isDasPreset, timingForPreset, toShiftTiming } from './ui/dasSettings.js';
+import type { DasTiming } from './ui/dasSettings.js';
 import { ModeSelect } from './ui/modeSelect.js';
 import { HUD } from './ui/hud.js';
 import { trapFocus } from './ui/focusTrap.js';
 import type { FocusTrap } from './ui/focusTrap.js';
 import { drawHold, drawNext, drawPieceIcon } from './ui/preview.js';
-import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns } from './ui/settings.js';
+import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming } from './ui/settings.js';
 import { FeedbackDirector } from './ui/feedbackDirector.js';
 import type { FeedbackPriority } from './ui/feedbackDirector.js';
 import { clearSummary } from './ui/clearSummary.js';
+import { runSummary, runSummaryHtml } from './ui/runSummary.js';
+import { loadLocalBest, saveLocalBest } from './ui/localBest.js';
 import { panelOpacityFor } from './render/boardBackdrop.js';
 import { setPiecePatterns } from './render/materials.js';
 import { randomSeed } from './game/rng.js';
@@ -54,7 +62,7 @@ import { LeaderboardError, submitScore } from './leaderboard/client.js';
 import { checkLeaderboardAvailability, describeLeaderboardError, OFFLINE_MESSAGE } from './leaderboard/availability.js';
 import { nicknameProblem, sanitizeNickname } from './leaderboard/rules.js';
 import { ensurePlayerId, loadPlayerName, randomUuid, savePlayerName } from './leaderboard/player.js';
-import { MAX_DURATION_MS, MIN_DURATION_MS } from './leaderboard/types.js';
+import { MAX_DURATION_MS, MIN_DURATION_MS, RULESET_VERSION } from './leaderboard/types.js';
 import type { ScoreSubmission } from './leaderboard/types.js';
 import { initAnalytics } from './analytics.js';
 
@@ -160,8 +168,14 @@ export class GameApp {
   private runId = '';
   private runStartLevel = 1;
   private runPlayedMs = 0;
+  /** Tablero de ranking de la partida (PC o Móvil), fijado al empezar. */
+  private runPlatform: GamePlatform = 'pc';
   private lastFrameAt = 0;
   private scoreSubmitting = false;
+
+  /** Cola de entrada: una pulsación rechazada justo antes del lock se aplica a la pieza nueva. */
+  private readonly bufferedInput = new BufferedInput();
+  private dasTiming: DasTiming;
 
   private lastNextKey = '';
   private lastHoldKey = '';
@@ -245,14 +259,15 @@ export class GameApp {
       onMutatorEvent: (e) => this.handleMutatorEvent(e),
     });
 
+    this.dasTiming = loadDasTiming();
     this.input = new InputManager({
-      onLeft: () => { this.engine.move(-1); },
-      onRight: () => { this.engine.move(1); },
+      onLeft: () => { this.pressInput({ type: 'move', dir: -1 }); },
+      onRight: () => { this.pressInput({ type: 'move', dir: 1 }); },
       onDown: () => { this.engine.moveDown(); },
-      onRotateCW: () => { this.engine.rotate(1); },
-      onRotateCCW: () => { this.engine.rotate(-1); },
+      onRotateCW: () => { this.pressInput({ type: 'rotate', dir: 1 }); },
+      onRotateCCW: () => { this.pressInput({ type: 'rotate', dir: -1 }); },
       onHardDrop: () => { this.engine.hardDrop(); },
-      onHold: () => { this.engine.hold(); this.refreshPreviews(); },
+      onHold: () => { this.pressInput({ type: 'hold' }); this.refreshPreviews(); },
       onPause: () => { if (this.helpOpen) this.toggleHelp(); else this.togglePause(); },
       onRestart: () => { if (!this.helpOpen) this.startGame(); },
       onToggleEffects: () => { this.applyEffects(!this.effectsOn); },
@@ -267,7 +282,7 @@ export class GameApp {
       // La lluvia del Caos acelera la repetición mantenida (ARR) sin cambiar
       // el tamaño del paso: cada pulsación sigue moviendo exactamente 1 celda.
       repeatRate: () => this.engine.slipperyRepeatBoost,
-    }, el<HTMLDivElement>('touch-controls'), this.canvas, () => pxPerCell(this.camera, this.canvas));
+    }, el<HTMLDivElement>('touch-controls'), this.canvas, () => pxPerCell(this.camera, this.canvas), toShiftTiming(this.dasTiming));
 
     this.musicMenu = new MusicMenu({
       button: el<HTMLButtonElement>('btn-music'),
@@ -304,6 +319,7 @@ export class GameApp {
     });
 
     this.setupDOMListeners();
+    this.setupDasControls();
     this.setupAudioUnlock();
     this.setupVisibilityChange();
     this.setupConnectivity();
@@ -412,12 +428,17 @@ export class GameApp {
       if (this.engine.phase === 'playing') {
         this.engine.pause();
         this.input.releaseAll();
+        this.bufferedInput.clear();
         this.overlayView = 'pause';
         this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
         this.syncMusicPause();
         this.syncLeaderboardWarning();
       }
-      this.scoreboard.openAt(this.engine.phase === 'gameover' ? this.engine.mode : this.currentMode());
+      const inRun = this.engine.phase === 'gameover';
+      this.scoreboard.openAt(
+        inRun ? this.engine.mode : this.currentMode(),
+        inRun ? this.runPlatform : this.currentPlatform()
+      );
     };
 
     btnScoreboard.addEventListener('click', () => { btnScoreboard.blur(); this.sound.unlock(); openScoreboard(); });
@@ -447,6 +468,50 @@ export class GameApp {
     });
   }
 
+  /** Envía la acción al buffer: si el motor la rechaza, se recuerda para la pieza nueva. */
+  private pressInput(action: BufferedAction): boolean {
+    return this.bufferedInput.press(action, this.engine, performance.now());
+  }
+
+  /** Plataforma del tablero de ranking según el modo de controles activo. */
+  private currentPlatform(): GamePlatform {
+    return platformFromControlMode(this.input.getMode());
+  }
+
+  /** Controles de sensibilidad DAS/ARR del inicio (Ajustes avanzados). */
+  private setupDasControls(): void {
+    const presetSel = el<HTMLSelectElement>('das-preset');
+    const customRow = el<HTMLDivElement>('das-custom-row');
+    const dasInput = el<HTMLInputElement>('das-custom');
+    const arrInput = el<HTMLInputElement>('arr-custom');
+    const dasOut = el<HTMLOutputElement>('das-custom-out');
+    const arrOut = el<HTMLOutputElement>('arr-custom-out');
+
+    const sync = (persist: boolean): void => {
+      presetSel.value = this.dasTiming.preset;
+      dasInput.value = String(this.dasTiming.dasMs);
+      arrInput.value = String(this.dasTiming.arrMs);
+      dasOut.textContent = this.dasTiming.dasMs + ' ms';
+      arrOut.textContent = this.dasTiming.arrMs + ' ms';
+      customRow.hidden = this.dasTiming.preset !== 'custom';
+      this.input.setDasTiming(this.dasTiming.dasMs, this.dasTiming.arrMs);
+      if (persist) saveDasTiming(this.dasTiming);
+    };
+
+    presetSel.addEventListener('change', () => {
+      const preset = isDasPreset(presetSel.value) ? presetSel.value : 'normal';
+      this.dasTiming = timingForPreset(preset, { dasMs: Number(dasInput.value), arrMs: Number(arrInput.value) });
+      sync(true);
+    });
+    const onCustomInput = (): void => {
+      this.dasTiming = timingForPreset('custom', { dasMs: Number(dasInput.value), arrMs: Number(arrInput.value) });
+      sync(true);
+    };
+    dasInput.addEventListener('input', onCustomInput);
+    arrInput.addEventListener('input', onCustomInput);
+    sync(false);
+  }
+
   private setupAudioUnlock(): void {
     const unlockAudio = (): void => { this.sound.unlock(); this.music.unlock(); };
     window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -458,7 +523,10 @@ export class GameApp {
     document.addEventListener('visibilitychange', () => {
       this.music.setHidden(document.hidden);
       // Al volver de una pestaña oculta no debe contarse ese hueco como juego.
-      if (document.hidden) this.lastFrameAt = 0;
+      if (document.hidden) {
+        this.lastFrameAt = 0;
+        this.bufferedInput.clear();
+      }
     });
   }
 
@@ -473,7 +541,7 @@ export class GameApp {
       this.applyLeaderboardAvailability(false, OFFLINE_MESSAGE);
       return;
     }
-    const result = await checkLeaderboardAvailability(this.currentMode());
+    const result = await checkLeaderboardAvailability(this.currentMode(), this.currentPlatform());
     this.applyLeaderboardAvailability(result.available, result.message);
   }
 
@@ -805,12 +873,31 @@ export class GameApp {
     const theme = this.stage.theme();
     this.gameMode = this.engine.mode;
     this.syncModePicker();
+    const mode = this.engine.mode;
+    const platform = this.runPlatform;
+    // Comparar con el récord local ANTES de guardar la partida actual.
+    const previousBest = loadLocalBest(mode, platform);
+    const summary = runSummary({
+      score: this.engine.score,
+      level: this.engine.level,
+      lines: this.engine.lines,
+      durationMs: this.runPlayedMs,
+      stats: this.engine.stats,
+      best: previousBest
+    });
+    saveLocalBest(mode, platform, {
+      score: this.engine.score,
+      lines: this.engine.lines,
+      level: this.engine.level,
+      durationMs: this.runPlayedMs
+    });
     this.hud.showOverlay(
       'FIN DEL JUEGO',
       'Pulsa <span class="key">Enter</span> o <span class="key">R</span> para reintentar',
-      '<strong>' + this.engine.score.toLocaleString('es') + '</strong> pts · Nivel ' + this.engine.level + ' · Modo ' + (this.engine.mode === 'chaos' ? 'Caos' : 'Tradicional') +
-        ' (' + theme.icon + ' ' + theme.name + ') · ' + this.engine.lines + ' líneas'
+      '<strong>' + this.engine.score.toLocaleString('es') + '</strong> pts · Nivel ' + this.engine.level + ' · Modo ' + (mode === 'chaos' ? 'Caos' : 'Tradicional') +
+        ' (' + theme.icon + ' ' + theme.name + ') · ' + this.engine.lines + ' líneas · ' + platformLabel(platform)
     );
+    this.hud.showRunSummary(runSummaryHtml(summary));
     this.showScoreSubmit();
     this.syncLeaderboardWarning();
   }
@@ -840,7 +927,7 @@ export class GameApp {
     } else if (tooShort) {
       note.textContent = 'La partida ha durado menos de 5 segundos: no entra en la clasificación.';
     } else {
-      note.textContent = 'Se guardará en el tablero de ' + this.modeLabel(this.engine.mode) + '.';
+      note.textContent = 'Se guardará en el tablero de ' + this.modeLabel(this.engine.mode) + ' · ' + platformLabel(this.runPlatform) + '.';
     }
   }
 
@@ -895,10 +982,13 @@ export class GameApp {
       level: this.engine.level,
       lines: this.engine.lines,
       startLevel: this.runStartLevel,
-      durationMs: Math.min(MAX_DURATION_MS, Math.max(MIN_DURATION_MS, Math.round(this.runPlayedMs)))
+      durationMs: Math.min(MAX_DURATION_MS, Math.max(MIN_DURATION_MS, Math.round(this.runPlayedMs))),
+      rulesetVersion: RULESET_VERSION,
+      platform: this.runPlatform
     };
     if (this.engine.seed !== undefined) payload.seed = this.engine.seed;
     const mode = this.engine.mode;
+    const platform = this.runPlatform;
 
     try {
       const result = await submitScore(payload);
@@ -906,7 +996,7 @@ export class GameApp {
       savePlayerName(nickname);
       status.classList.add('ok');
       status.textContent = result.ranked && result.rank !== null
-        ? '¡Puesto #' + result.rank + ' en ' + this.modeLabel(mode) + '!'
+        ? '¡Puesto #' + result.rank + ' en ' + this.modeLabel(mode) + ' · ' + platformLabel(platform) + '!'
         : 'Puntaje guardado, pero fuera de la tabla.';
       send.textContent = '✔ Guardado';
     } catch (error) {
@@ -941,6 +1031,9 @@ export class GameApp {
     this.overlayView = 'none';
     this.leaderboardStatus.hide();
     this.gameMode = this.currentMode();
+    // La plataforma del tablero se fija al empezar: cambiar de controles a
+    // mitad de partida no mueve la marca de tablero.
+    this.runPlatform = this.currentPlatform();
     this.chaosSeed = randomSeed();
     this.lastSpecialV = -1;
     this.hud.setModeChip(this.gameMode === 'chaos' ? 'Caos' : 'Tradicional');
@@ -952,6 +1045,7 @@ export class GameApp {
     this.lastFrameAt = 0;
     this.simAcc = 0;
     this.scoreSubmitting = false;
+    this.bufferedInput.clear();
     this.hideScoreSubmit();
     this.feedback.reset();
     this.hud.clearToasts();
@@ -1000,6 +1094,7 @@ export class GameApp {
     if (this.helpOpen) return;
     if (this.engine.phase === 'playing') {
       this.engine.pause(); this.sound.play('pause'); this.input.releaseAll();
+      this.bufferedInput.clear();
       this.overlayView = 'pause';
       this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
       this.syncLeaderboardWarning();
@@ -1017,6 +1112,7 @@ export class GameApp {
       this.helpAutoPaused = this.engine.phase === 'playing';
       if (this.helpAutoPaused) this.engine.pause();
       this.input.releaseAll();
+      this.bufferedInput.clear();
       const overlay = el<HTMLDivElement>('help-overlay');
       overlay.classList.remove('hidden-overlay');
       // Foco dentro del diálogo: Tab no se escapa a la UI de detrás y al cerrar
@@ -1062,11 +1158,15 @@ export class GameApp {
       case 'move': this.sound.play('move'); break;
       case 'rotate': this.sound.play('rotate'); break;
       case 'hold': this.sound.play('hold'); break;
+      case 'spawn':
+        // Una pulsación rechazada justo antes del lock se aplica a la pieza nueva.
+        if (this.bufferedInput.onSpawn(this.engine, performance.now())) this.refreshPreviews();
+        break;
       case 'bomb': {
         this.sound.play('explosion');
         this.addShake(1);
         this.intensity.event('harddrop');
-        const cells = e.cells ?? [];
+        const cells = e.cells;
         if (cells.length > 0) {
           const lo = Math.min(...cells.map((c) => c.y));
           const hi = Math.max(...cells.map((c) => c.y));
@@ -1089,7 +1189,7 @@ export class GameApp {
       case 'bolt': {
         this.sound.play('thunder');
         this.addShake(0.6);
-        const cells = e.cells ?? [];
+        const cells = e.cells;
         if (cells.length > 0) {
           const ys = cells.map((c) => c.y);
           this.flashRows(Math.min(...ys), Math.max(...ys) - Math.min(...ys) + 1);
@@ -1106,7 +1206,7 @@ export class GameApp {
       case 'drill': {
         this.sound.play('lock');
         this.addShake(0.35);
-        const cells = e.cells ?? [];
+        const cells = e.cells;
         let sx = 0;
         let sy = 0;
         for (const c of cells) {
@@ -1126,7 +1226,7 @@ export class GameApp {
       case 'junk': {
         this.sound.play('junk');
         this.addShake(0.45);
-        const cells = e.cells ?? [];
+        const cells = e.cells;
         let sx = 0;
         let sy = 0;
         for (const c of cells) {
@@ -1145,8 +1245,8 @@ export class GameApp {
       case 'drill-strike': {
         this.sound.play('drill');
         this.addShake(0.7);
-        const column = e.column ?? 0;
-        const cells = e.cells ?? [];
+        const column = e.column;
+        const cells = e.cells;
         if (cells.length > 0) {
           const ys = cells.map((c) => c.y);
           this.flashRows(Math.min(...ys), Math.max(...ys) - Math.min(...ys) + 1);
@@ -1162,8 +1262,8 @@ export class GameApp {
       case 'harddrop': {
         this.sound.play('harddrop');
         this.intensity.event('harddrop');
-        const cells = e.cells ?? [];
-        const distance = e.distance ?? 0;
+        const cells = e.cells;
+        const distance = e.distance;
         this.addShake(0.16 + Math.min(0.22, distance * 0.012));
         if (cells.length > 0) {
           let bottom = Number.POSITIVE_INFINITY;
@@ -1190,33 +1290,38 @@ export class GameApp {
         this.sound.play('lock');
         this.addShake(0.08);
         this.hud.setCombo(0);
-        this.board.playLock(e.cells ?? [], kind);
+        this.board.playLock(e.cells, kind);
         // Evitar que matchByProximity empareje muelles de la pieza bloqueada
         // con la nueva pieza al aparecer (causaba bloques desalineados).
         this.board.resetActiveSprings();
         break;
       case 'clear': {
-        const n = e.lines ?? 0;
-        const rows = e.rows ?? [];
-        const clearType = e.clearType ?? (n >= 4 ? 'tetris' : n === 3 ? 'triple' : n === 2 ? 'double' : 'single');
-        const comboCount = e.comboCount ?? 0;
+        const n = e.lines;
+        const rows = e.rows;
+        const clearType = e.clearType;
+        const comboCount = e.comboCount;
+        const tSpin = e.tSpin;
+        const b2b = e.b2b;
+        const perfectClear = e.perfectClear;
         const motion = this.effectsOn && !prefersReducedMotion();
-        this.intensity.event(n >= 4 ? 'tetris' : 'clear');
+        const big = tSpin !== 'none' || perfectClear || comboCount >= 2 || b2b >= 2;
+        this.intensity.event(n >= 4 || tSpin !== 'none' ? 'tetris' : 'clear');
         this.hud.pulseScore();
         this.hud.setCombo(comboCount);
         // Un single se lee en el marcador; los textos 3D se reservan para logros.
-        if (rows.length > 0 && (n > 1 || comboCount >= 2)) {
-          this.board.showClearText(clearType, rows, comboCount, motion ? 0.1 : 0);
+        const clearLabel = tSpin === 'full' ? 'T-SPIN' : tSpin === 'mini' ? 'MINI T-SPIN' : perfectClear ? 'PERFECT CLEAR' : undefined;
+        if (rows.length > 0 && (n > 1 || big)) {
+          this.board.showClearText(clearType, rows, comboCount, motion ? 0.1 : 0, clearLabel);
         }
         // Partículas temáticas por tipo de clear.
-        const rowsArr = e.rows ?? [];
+        const rowsArr = e.rows;
         const ctColor = CLEAR_TYPE_COLOR[clearType as keyof typeof CLEAR_TYPE_COLOR] ?? 0xffffff;
         if (rowsArr.length > 0) {
           const cx = COLS / 2 - 0.5;
           const cy = Math.min(...rowsArr) + rowsArr.length / 2 - 0.5;
           const p = cellToWorld(cx, cy);
           this.board.particles.burst(new THREE.Vector3(p.x, p.y, 1.0), ctColor, 8 + n * 4, 3.4, 3.8);
-          if (clearType === 'tetris') {
+          if (clearType === 'tetris' || tSpin !== 'none') {
             this.board.particles.burst(new THREE.Vector3(p.x, p.y, 1.2), 0xffffff, 20, 5.0, 5.0);
           }
           if (comboCount >= 2) {
@@ -1224,16 +1329,26 @@ export class GameApp {
             this.board.particles.burst(new THREE.Vector3(p.x, p.y, 1.1), 0xffcb3d, Math.min(24, 8 + comboCount * 2), 4.4, 4.2);
           }
         }
-        if (n >= 4) this.sound.play('tetris');
+        if (tSpin !== 'none') this.sound.play('tspin');
+        else if (perfectClear) this.sound.play('perfectclear');
+        else if (n >= 4) this.sound.play('tetris');
         else this.sound.play('clear', n);
-        if (n > 1 || comboCount >= 2) {
-          // Un único aviso con desglose: tipo de clear · combo · puntos.
-          const summary = clearSummary({ clearType, lines: n, comboCount, scoreGained: e.scoreGained ?? 0 });
-          this.announce(comboCount >= 2 ? 'combo' : 'clear', summary.title + ' ' + summary.detail, 1800);
+        if (n > 1 || big) {
+          // Un único aviso con desglose: título (clear/T-spin/PC) · puntos · combo · B2B.
+          const summary = clearSummary({
+            clearType,
+            lines: n,
+            comboCount,
+            scoreGained: e.scoreGained,
+            tSpin,
+            b2b,
+            perfectClear
+          });
+          this.announce(big ? 'combo' : 'clear', summary.title + ' ' + summary.detail, 1800);
         }
         // Logro excepcional: micro-congelación de la puesta en escena (nunca del
         // motor, los controles ni el temporizador).
-        if (n >= 4 && motion) this.board.hitStop(0.045);
+        if ((n >= 4 || perfectClear || tSpin === 'full') && motion) this.board.hitStop(0.045);
         if (this.debrisOn && rows.length > 0) {
           // Terremoto: la limpieza se siente en la cámara y el suelo.
           this.quake(0.55 + n * 0.15, 0.55 + n * 0.08);
@@ -1261,12 +1376,22 @@ export class GameApp {
         }
         break;
       }
+      case 'tspin': {
+        // T-spin sin líneas: puntúa por sí solo y se anuncia como logro.
+        this.sound.play('tspin');
+        this.addShake(0.28);
+        this.intensity.event('combo');
+        this.hud.pulseScore();
+        const label = e.kind === 'mini' ? 'MINI T-SPIN' : 'T-SPIN';
+        this.announce('combo', '💫 ¡' + label + '! +' + e.scoreGained, 1600);
+        break;
+      }
       case 'combo':
         // La puesta en escena ya se combina con el evento clear del mismo lock.
         this.intensity.event('combo');
         break;
       case 'levelup': {
-        const lv = e.level ?? this.engine.level;
+        const lv = e.level;
         this.sound.play('levelup');
         this.intensity.event('levelup');
         this.addShake(0.4);
@@ -1287,6 +1412,7 @@ export class GameApp {
         this.sound.play('gameover');
         this.music.resolveEnding();
         this.addShake(0.6);
+        this.bufferedInput.clear();
         this.showGameOver();
         break;
     }

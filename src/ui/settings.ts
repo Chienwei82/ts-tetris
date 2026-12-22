@@ -1,5 +1,7 @@
 import { isFxQuality } from '../render/fx/fxQuality.js';
 import type { FxQuality } from '../render/fx/fxQuality.js';
+import { parseDasTiming, serializeDasTiming } from './dasSettings.js';
+import type { DasTiming } from './dasSettings.js';
 
 const STORAGE_KEY = 'tetris-3d:fx';
 const MODE_KEY = 'tetris-3d:controls';
@@ -10,6 +12,7 @@ const CHAOS_HAIL_KEY = 'tetris-3d:chaos-hail';
 const SHAKE_KEY = 'tetris-3d:camera-shake';
 const FLASH_KEY = 'tetris-3d:clear-flash';
 const PATTERNS_KEY = 'tetris-3d:piece-patterns';
+const DAS_TIMING_KEY = 'tetris-3d:das-arr';
 
 /** Modo de control elegido por el usuario: teclado/ratón o táctil. */
 export type ControlMode = 'desktop' | 'touch';
@@ -143,4 +146,16 @@ export function savePiecePatterns(on: boolean): void {
 }
 export function saveFxQuality(quality: FxQuality): void {
   try { window.localStorage.setItem(FX_QUALITY_KEY, quality); } catch { /* ignore */ }
+}
+
+/** Sensibilidad DAS/ARR (teclado, táctil y mando). Por defecto: Normal (150/45 ms). */
+export function loadDasTiming(): DasTiming {
+  try {
+    return parseDasTiming(window.localStorage.getItem(DAS_TIMING_KEY));
+  } catch {
+    return parseDasTiming(null);
+  }
+}
+export function saveDasTiming(timing: DasTiming): void {
+  try { window.localStorage.setItem(DAS_TIMING_KEY, serializeDasTiming(timing)); } catch { /* ignore */ }
 }
