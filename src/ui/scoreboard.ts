@@ -1,6 +1,7 @@
 import { fetchLeaderboard, LeaderboardError } from '../leaderboard/client.js';
 import { describeLeaderboardError } from '../leaderboard/availability.js';
-import type { GameMode, LeaderboardResponse, ScoreEntry } from '../leaderboard/types.js';
+import type { GameMode, GamePlatform, LeaderboardResponse, ScoreEntry } from '../leaderboard/types.js';
+import { platformLabel } from '../platform/platform.js';
 import { trapFocus } from './focusTrap.js';
 import type { FocusTrap } from './focusTrap.js';
 
@@ -46,9 +47,10 @@ function modeLabel(mode: GameMode): string {
 }
 
 /**
- * Overlay del ranking. Tradicional y Caos tienen tableros independientes: las
- * pestañas consultan modos distintos y nunca se mezclan. Las cargas también
- * informan de la disponibilidad del API para que inicio/pausa puedan avisar.
+ * Overlay del ranking. Cada combinación de modo (Tradicional/Caos) y
+ * plataforma (PC/Móvil) tiene su propio tablero: las pestañas consultan el
+ * tablero exacto y nunca se mezclan. Las cargas también informan de la
+ * disponibilidad del API para que inicio/pausa puedan avisar.
  */
 export class Scoreboard {
   private readonly root: HTMLElement;
@@ -57,6 +59,8 @@ export class Scoreboard {
   private readonly onAvailabilityChange: (available: boolean, message: string) => void;
   private readonly tabClassic: HTMLButtonElement;
   private readonly tabChaos: HTMLButtonElement;
+  private readonly tabPc: HTMLButtonElement;
+  private readonly tabMobile: HTMLButtonElement;
   private readonly list: HTMLOListElement;
   private readonly statusEl: HTMLElement;
   private readonly meEl: HTMLElement;
@@ -65,6 +69,7 @@ export class Scoreboard {
   private readonly onKeyDown: (event: KeyboardEvent) => void;
 
   private mode: GameMode = 'classic';
+  private platform: GamePlatform = 'pc';
   private open = false;
   private requestSeq = 0;
   private trap: FocusTrap | null = null;
@@ -76,6 +81,8 @@ export class Scoreboard {
     this.onAvailabilityChange = options.onAvailabilityChange ?? (() => {});
     this.tabClassic = element<HTMLButtonElement>(this.root, 'sb-tab-classic');
     this.tabChaos = element<HTMLButtonElement>(this.root, 'sb-tab-chaos');
+    this.tabPc = element<HTMLButtonElement>(this.root, 'sb-plat-pc');
+    this.tabMobile = element<HTMLButtonElement>(this.root, 'sb-plat-mobile');
     this.list = element<HTMLOListElement>(this.root, 'sb-list');
     this.statusEl = element<HTMLElement>(this.root, 'sb-status');
     this.meEl = element<HTMLElement>(this.root, 'sb-me');
@@ -84,6 +91,8 @@ export class Scoreboard {
 
     this.tabClassic.addEventListener('click', () => this.choose('classic'));
     this.tabChaos.addEventListener('click', () => this.choose('chaos'));
+    this.tabPc.addEventListener('click', () => this.choosePlatform('pc'));
+    this.tabMobile.addEventListener('click', () => this.choosePlatform('mobile'));
     this.refreshBtn.addEventListener('click', () => { void this.load(); });
     this.closeBtn.addEventListener('click', () => this.close());
 
@@ -97,8 +106,9 @@ export class Scoreboard {
 
   isOpen(): boolean { return this.open; }
 
-  openAt(mode?: GameMode): void {
+  openAt(mode?: GameMode, platform?: GamePlatform): void {
     if (mode) this.mode = mode;
+    if (platform) this.platform = platform;
     this.open = true;
     this.root.classList.remove('hidden-overlay');
     this.syncTabs();
@@ -129,12 +139,27 @@ export class Scoreboard {
     void this.load();
   }
 
+  private choosePlatform(platform: GamePlatform): void {
+    this.platform = platform;
+    this.syncTabs();
+    void this.load();
+  }
+
+  private boardLabel(): string {
+    return modeLabel(this.mode) + ' · ' + platformLabel(this.platform);
+  }
+
   private syncTabs(): void {
     const classic = this.mode === 'classic';
     this.tabClassic.setAttribute('aria-selected', String(classic));
     this.tabChaos.setAttribute('aria-selected', String(!classic));
     this.tabClassic.classList.toggle('active', classic);
     this.tabChaos.classList.toggle('active', !classic);
+    const pc = this.platform === 'pc';
+    this.tabPc.setAttribute('aria-selected', String(pc));
+    this.tabMobile.setAttribute('aria-selected', String(!pc));
+    this.tabPc.classList.toggle('active', pc);
+    this.tabMobile.classList.toggle('active', !pc);
   }
 
   private async load(): Promise<void> {
@@ -144,7 +169,7 @@ export class Scoreboard {
     this.statusEl.textContent = 'Cargando clasificación…';
     this.statusEl.classList.remove('error');
     try {
-      const data = await fetchLeaderboard(this.mode, { playerId: this.playerId });
+      const data = await fetchLeaderboard(this.mode, this.platform, { playerId: this.playerId });
       if (seq !== this.requestSeq) return;
       this.onAvailabilityChange(true, '');
       if (!this.open) return;
@@ -163,7 +188,7 @@ export class Scoreboard {
     const rows = data.entries.map((entry, index) => this.renderRow(entry, index + 1, data));
     this.list.replaceChildren(...rows);
     if (data.entries.length === 0) {
-      this.statusEl.textContent = 'Aún no hay marcas en ' + modeLabel(this.mode) + '. ¡Sé el primero!';
+      this.statusEl.textContent = 'Aún no hay marcas en ' + this.boardLabel() + '. ¡Sé el primero!';
     } else {
       this.statusEl.textContent = data.total + (data.total === 1 ? ' partida guardada' : ' partidas guardadas');
     }

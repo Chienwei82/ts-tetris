@@ -1003,13 +1003,14 @@ export class BoardRenderer {
    * Muestra un texto flotante 3D sobre las filas limpiadas ("DOBLE", "TRIPLE",
    * "TETRIS") y opcionalmente "COMBO xN". El texto asciende y se desvanece.
    */
-  showClearText(clearType: ClearType, rows: number[], comboCount: number, delay = 0): void {
+  showClearText(clearType: ClearType, rows: number[], comboCount: number, delay = 0, label?: string): void {
     if (rows.length === 0) return;
     const cx = COLS / 2 - 0.5;
     const cy = Math.min(...rows) + rows.length / 2 - 0.5;
+    const text = label ?? CLEAR_TYPE_LABEL[clearType];
     const sprite = this.takeClearTextSprite(this.clearTextTexture(
-      'clear:' + clearType,
-      CLEAR_TYPE_LABEL[clearType],
+      'clear:' + clearType + ':' + text,
+      text,
       CLEAR_TYPE_COLOR[clearType]
     ));
     sprite.position.set(cx, cy - VISIBLE_ROWS / 2 + 0.5, 1.2);

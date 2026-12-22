@@ -78,6 +78,7 @@
         <p id="lb-warning" class="lb-warning hidden" role="status" aria-live="polite"></p>
         <p id="overlay-sub">Toca <span class="key">▶ Jugar</span> o pulsa <span class="key">Enter</span> para empezar</p>
         <p id="overlay-stats"></p>
+        <div id="run-summary" class="run-summary hidden"></div>
         <form id="score-submit" class="score-submit hidden" autocomplete="off" novalidate>
           <p id="score-submit-note" class="score-submit-note"></p>
           <label for="score-nickname">Tu nombre</label>
@@ -130,6 +131,22 @@
               <span>♿ Motivos por pieza</span>
             </label>
             <p class="option-hint">Los motivos añaden un trazo distinto a cada pieza (líneas, lunares, chevrones) para distinguirlas sin depender del color. Se aplican también al preview y a la reserva.</p>
+            <div class="quality-row">
+              <label for="das-preset">Respuesta DAS/ARR</label>
+              <select id="das-preset">
+                <option value="slow">Lenta (200 / 60 ms)</option>
+                <option value="normal">Normal (150 / 45 ms)</option>
+                <option value="fast">Rápida (100 / 25 ms)</option>
+                <option value="custom">Personalizada</option>
+              </select>
+            </div>
+            <div id="das-custom-row" class="das-custom" hidden>
+              <label for="das-custom">DAS <output id="das-custom-out">150 ms</output></label>
+              <input id="das-custom" type="range" min="50" max="300" step="5" value="150" />
+              <label for="arr-custom">ARR <output id="arr-custom-out">45 ms</output></label>
+              <input id="arr-custom" type="range" min="10" max="100" step="5" value="45" />
+            </div>
+            <p class="option-hint">DAS es cuánto espera al mantener ◀/▶ antes de repetir; ARR, cada cuánto repite después. Se aplica igual a teclado, botones táctiles y mando.</p>
           </details>
         </div>
         <div class="btn-row">
@@ -186,6 +203,10 @@
           <li><strong><span class="key">HOLD</span> Reserva</strong> — guarda la pieza actual para más tarde (un uso por pieza).</li>
           <li><strong>👻 Pieza fantasma</strong> — la sombra marca dónde aterrizará la pieza.</li>
           <li><strong>🔥 Combos</strong> — limpiar líneas seguidas suma +50 × combo × nivel.</li>
+          <li><strong>💫 T-spins, Back-to-Back y Perfect Clear</strong> — girar la T en un hueco con 3 esquinas ocupadas da un T-spin (completo 800/1200/1600 pts × nivel; mini 200/400). Encadenar Tetris o T-spins suma <strong>Back-to-Back ×1.5</strong>; vaciar el tablero entero da un <strong>Perfect Clear</strong> (+800 a +2000 × nivel).</li>
+          <li><strong>⚙️ Respuesta DAS/ARR</strong> — en el inicio (Ajustes avanzados) puedes elegir la respuesta al mantener ◀/▶: lenta, normal, rápida o personalizada. Se aplica a teclado, botones táctiles y mando.</li>
+          <li><strong>🎮 Mando</strong> — si conectas uno (layout estándar): cruceta o stick para mover, A rotar, B rotar atrás, X/LB reserva, RB/RT caída instantánea, Start pausa y Back ayuda.</li>
+          <li><strong>📊 Resumen final</strong> — al terminar verás PPS, líneas/min, combo máximo, limpiezas, T-spins, Back-to-Back, Perfect Clears y tu récord local de ese tablero. El Top separa PC y Móvil.</li>
           <li><strong>⏱️ Nivel híbrido</strong> — subes cada 10 líneas o 45 s (lo que llegue antes), hasta el nivel 20. Al subir por un camino, el otro vuelve a empezar.</li>
           <li><strong>🎛️ Confort visual</strong> — en el inicio puedes apagar por separado la sacudida de cámara y los destellos de línea. La zona de peligro y los avisos siguen visibles.</li>
           <li><strong>♿ Motivos por pieza</strong> — actívalos en el inicio para que cada pieza lleve un trazo propio (I verticales, O lunares, T, S/Z diagonales opuestas, J/L chevrones). Sirve para distinguirlas sin depender del color, también en el preview y la reserva.</li>
@@ -248,11 +269,16 @@
     <div id="scoreboard-overlay" class="hidden-overlay" role="dialog" aria-modal="true" aria-labelledby="scoreboard-title">
       <div class="card scoreboard-card">
         <h2 id="scoreboard-title">TOP DE PUNTAJES</h2>
-        <p class="sb-sub">Mejores partidas por modo · solo nivel inicial 1</p>
+        <p class="sb-sub">Mejores partidas por modo y plataforma · solo nivel inicial 1</p>
         <div id="sb-tabs" role="tablist" aria-label="Modo de juego">
           <button id="sb-tab-classic" type="button" class="sb-tab active" role="tab" aria-selected="true">Tradicional</button>
           <button id="sb-tab-chaos" type="button" class="sb-tab" role="tab" aria-selected="false">Caos</button>
         </div>
+        <div id="sb-platforms" role="tablist" aria-label="Plataforma de juego">
+          <button id="sb-plat-pc" type="button" class="sb-tab active" role="tab" aria-selected="true">💻 PC</button>
+          <button id="sb-plat-mobile" type="button" class="sb-tab" role="tab" aria-selected="false">📱 Móvil</button>
+        </div>
+        <p class="sb-plat-hint">PC = teclado y ratón · Móvil = controles táctiles</p>
         <div id="sb-board" role="region" aria-label="Tabla de puntajes" aria-live="polite">
           <div class="sb-head" aria-hidden="true">
             <span>#</span><span>Jugador</span><span>Puntos</span><span>Nivel</span><span>Líneas</span><span>Fecha</span>

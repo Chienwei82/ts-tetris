@@ -5,9 +5,11 @@ import {
   MAX_NICKNAME_LENGTH,
   MAX_SCORE,
   MIN_DURATION_MS,
-  MIN_NICKNAME_LENGTH
+  MIN_NICKNAME_LENGTH,
+  RULESET_VERSION,
+  isGamePlatform
 } from './types.js';
-import type { GameMode, ScoreEntry, ScoreSubmission, StoredScoreEntry } from './types.js';
+import type { GameMode, GamePlatform, ScoreEntry, ScoreSubmission, StoredScoreEntry } from './types.js';
 
 /**
  * Reglas puras de la clasificación: sanitizado, validación y orden. Se usan en
@@ -72,10 +74,13 @@ export function isValidNickname(raw: string): boolean {
   return nicknameProblem(raw) === null;
 }
 
-/** Cota holgada pero suficiente para frenar puntajes absurdos. */
+/**
+ * Cota holgada pero suficiente para frenar puntajes absurdos. Con la v2
+ * (T-spin × B2B × combo a nivel alto) el techo realista sube: 40 000 pts/s.
+ */
 export function maxPlausibleScore(durationMs: number): number {
   const seconds = Math.max(0, durationMs) / 1000;
-  return Math.floor(seconds * 20_000) + 10_000;
+  return Math.floor(seconds * 40_000) + 10_000;
 }
 
 export interface ValidationOk {
@@ -151,6 +156,25 @@ export function validateSubmission(input: unknown): ValidationResult {
     return fail('invalid_field', 'El modo debe ser "classic" o "chaos".', 'mode');
   }
 
+  // Versión de reglas y plataforma: sin `rulesetVersion` se trata un cliente
+  // antiguo (tablero v1, como siempre); con ella, debe ser la vigente y la
+  // plataforma es obligatoria para enrutar al tablero PC/Móvil correcto.
+  let rulesetVersion = 1;
+  let platform: GamePlatform | undefined;
+  if (input.rulesetVersion !== undefined) {
+    const version = intField(input, 'rulesetVersion', 1, 99);
+    if (isFailure(version)) return version;
+    if (version !== RULESET_VERSION) {
+      return fail('invalid_field', 'La versión de reglas no es la vigente.', 'rulesetVersion');
+    }
+    const rawPlatform = input.platform;
+    if (!isGamePlatform(rawPlatform)) {
+      return fail('invalid_field', 'La plataforma debe ser "pc" o "mobile".', 'platform');
+    }
+    rulesetVersion = version;
+    platform = rawPlatform;
+  }
+
   const score = intField(input, 'score', 0, MAX_SCORE);
   if (isFailure(score)) return score;
   const level = intField(input, 'level', 1, MAX_LEVEL);
@@ -188,8 +212,10 @@ export function validateSubmission(input: unknown): ValidationResult {
     level,
     lines,
     startLevel,
-    durationMs
+    durationMs,
+    rulesetVersion
   };
+  if (platform !== undefined) value.platform = platform;
   if (seed !== undefined) value.seed = seed;
   const appVersion = input.appVersion;
   if (typeof appVersion === 'string' && APP_VERSION_RE.test(appVersion)) value.appVersion = appVersion;
@@ -211,6 +237,8 @@ export function toPublicEntry(entry: StoredScoreEntry): ScoreEntry {
     id: entry.id,
     nickname: entry.nickname,
     mode: entry.mode,
+    platform: entry.platform,
+    rulesetVersion: entry.rulesetVersion,
     score: entry.score,
     level: entry.level,
     lines: entry.lines,

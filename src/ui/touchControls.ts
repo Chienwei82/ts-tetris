@@ -1,9 +1,9 @@
 import type { InputActions } from './input.js';
 import { AutoShift } from './autoShift.js';
+import type { ShiftTiming } from './dasSettings.js';
 
-/** Mismos DAS/ARR que el teclado para que los botones "se sientan" igual. */
-const DAS = 0.15;
-const ARR = 0.045;
+/** Mismos DAS/ARR que el teclado y el mando para que los controles "se sientan" igual. */
+const DEFAULT_TIMING: ShiftTiming = { dasSec: 0.15, arrSec: 0.045 };
 
 function find(root: HTMLElement, id: string): HTMLElement {
   const e = root.querySelector<HTMLElement>('#' + id);
@@ -20,21 +20,29 @@ function find(root: HTMLElement, id: string): HTMLElement {
 export class TouchControls {
   private readonly root: HTMLElement;
   private readonly actions: InputActions;
-  private readonly leftShift = new AutoShift(DAS, ARR);
-  private readonly rightShift = new AutoShift(DAS, ARR);
+  private readonly leftShift: AutoShift;
+  private readonly rightShift: AutoShift;
   private readonly stepLeft = (): void => { this.actions.onLeft(); };
   private readonly stepRight = (): void => { this.actions.onRight(); };
   private readonly cleanups: Array<() => void> = [];
 
-  constructor(root: HTMLElement, actions: InputActions) {
+  constructor(root: HTMLElement, actions: InputActions, timing: ShiftTiming = DEFAULT_TIMING) {
     this.root = root;
     this.actions = actions;
+    this.leftShift = new AutoShift(timing.dasSec, timing.arrSec);
+    this.rightShift = new AutoShift(timing.dasSec, timing.arrSec);
     this.bindHold('tc-left', () => actions.onLeft(), this.leftShift);
     this.bindHold('tc-right', () => actions.onRight(), this.rightShift);
     this.bindButton('tc-ccw', () => actions.onRotateCCW());
     this.bindButton('tc-cw', () => actions.onRotateCW());
     this.bindButton('tc-drop', () => actions.onHardDrop());
     this.bindButton('tc-hold', () => actions.onHold());
+  }
+
+  /** Mismos DAS/ARR que teclado y mando (se puede cambiar en caliente). */
+  setTiming(dasSec: number, arrSec: number): void {
+    this.leftShift.setTiming(dasSec, arrSec);
+    this.rightShift.setTiming(dasSec, arrSec);
   }
 
   /** Muestra u oculta los controles (ocultos en modo escritorio). */

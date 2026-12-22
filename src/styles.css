@@ -301,6 +301,46 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
 #level-banner[data-stage="space"].show { animation-name: lbSpace; }
 #level-banner[data-stage="deepSea"].show { animation-name: lbSea; }
 
+/*
+ * Banner compacto (móvil/tableta o pantalla baja): píldora de una línea en la
+ * franja superior que el encuadre ya reserva para el HUD (104 px en compacto).
+ * El cartel grande a `top: 17%` tapaba la pieza que acaba de aparecer.
+ */
+#level-banner[data-placement="top-strip"] {
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  min-width: 0;
+  max-width: min(74vw, 320px);
+  padding: 5px 16px 6px;
+  border-width: 2px;
+  border-radius: 999px;
+  transform: translate(-50%, 0) rotate(-1deg);
+  box-shadow: 3px 4px 0 rgba(var(--shadow), 0.28), inset 0 -4px 0 rgba(255, 255, 255, 0.2);
+}
+#level-banner[data-placement="top-strip"] strong {
+  font-size: 17px;
+  letter-spacing: 1.5px;
+  text-shadow: 1px 1px 0 rgba(255, 255, 255, 0.55);
+}
+#level-banner[data-placement="top-strip"] #level-banner-sub {
+  display: inline-block;
+  margin-top: 0;
+  font-size: 11px;
+}
+#level-banner[data-placement="top-strip"] .lb-icon {
+  font-size: 38px;
+  opacity: 0.22;
+}
+#level-banner[data-placement="top-strip"]::before {
+  font-size: 14px;
+  right: 8px;
+  top: 3px;
+}
+#level-banner[data-placement="top-strip"]::after {
+  opacity: 0.2;
+  background-size: 14px 14px;
+}
+#level-banner[data-placement="top-strip"][data-advance].show { animation-duration: 1.7s; }
+
 @keyframes lbPop {
   0% { opacity: 0; transform: translate(-50%, 14px) rotate(-2deg) scale(0.68); }
   12% { opacity: 1; transform: translate(-50%, 0) rotate(-2deg) scale(1.06); }
@@ -543,9 +583,12 @@ body.touch #music-menu { bottom: auto; top: calc(52px + env(safe-area-inset-top,
 .scoreboard-card { width: min(640px, 94vw); max-height: 88vh; overflow-y: auto; padding: 30px 34px; text-align: center; }
 .scoreboard-card h2 { font-size: 32px; margin-bottom: 2px; }
 .sb-sub { margin: 0 0 10px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; }
-#sb-tabs { display: flex; justify-content: center; gap: 10px; margin: 14px 0 12px; }
+#sb-tabs { display: flex; justify-content: center; gap: 10px; margin: 14px 0 8px; }
 .sb-tab { padding: 7px 18px; font-size: 14px; border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 2px 3px 0 rgba(var(--shadow), 0.22); }
 .sb-tab.active { background: var(--red); color: #fff8ea; }
+#sb-platforms { display: flex; justify-content: center; gap: 8px; margin: 0 0 4px; }
+#sb-platforms .sb-tab { padding: 5px 14px; font-size: 12.5px; }
+.sb-plat-hint { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
 .sb-head, .sb-row {
   display: grid; grid-template-columns: 46px minmax(90px, 1fr) 92px 52px 56px 62px;
   align-items: center; gap: 6px; text-align: left;
@@ -583,3 +626,20 @@ body.touch #music-menu { bottom: auto; top: calc(52px + env(safe-area-inset-top,
   .sb-row { font-size: 12.5px; padding: 6px; }
   .score-submit-row { flex-direction: column; }
 }
+
+/* ============ Resumen final de partida ============ */
+.run-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; margin: 10px auto 2px; max-width: 460px; text-align: left; }
+.run-summary.hidden { display: none; }
+.run-summary .rs-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.4); border: 1.5px dashed rgba(59, 43, 32, 0.22); border-radius: 7px; }
+.run-summary dt { font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.run-summary dd { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.run-best { margin: 6px 0 0; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.run-best.new { color: var(--green); }
+@media (max-width: 560px) { .run-summary { grid-template-columns: 1fr; } }
+
+/* ============ Ajustes DAS/ARR ============ */
+.das-custom { display: grid; gap: 2px; margin: 6px 0 4px; }
+.das-custom[hidden] { display: none; }
+.das-custom label { display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.das-custom output { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 700; }
+.das-custom input[type="range"] { width: 100%; accent-color: var(--red); }

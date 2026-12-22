@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RedisClient, RedisCommand } from '../server/redis.js';
-import { RedisLeaderboardStore } from '../server/store.js';
-import type { StoredScoreEntry } from '../src/leaderboard/types.js';
+import { boardFieldPrefix, RedisLeaderboardStore, leaderboardKey } from '../server/store.js';
+import { RULESET_VERSION } from '../src/leaderboard/types.js';
+import type { GameMode, GamePlatform, LeaderboardBoard, StoredScoreEntry } from '../src/leaderboard/types.js';
 
 /**
  * Redis en memoria con los comandos que usa el almacén. Valida el uso real de
@@ -127,6 +128,8 @@ function makeEntry(overrides: Partial<StoredScoreEntry> = {}): StoredScoreEntry 
     id: 'e1',
     nickname: 'David',
     mode: 'classic',
+    platform: 'pc',
+    rulesetVersion: RULESET_VERSION,
     score: 100,
     level: 1,
     lines: 0,
@@ -135,6 +138,10 @@ function makeEntry(overrides: Partial<StoredScoreEntry> = {}): StoredScoreEntry 
     playerId: 'p1',
     ...overrides
   };
+}
+
+function board(mode: GameMode = 'classic', platform: GamePlatform = 'pc'): LeaderboardBoard {
+  return { mode, platform, rulesetVersion: RULESET_VERSION };
 }
 
 describe('almacén Redis de la clasificación', () => {
@@ -151,24 +158,47 @@ describe('almacén Redis de la clasificación', () => {
     }), 200);
     expect(second.rank).toBe(1);
 
-    const page = await store.top('classic', 10);
+    const page = await store.top(board(), 10);
     expect(page.total).toBe(2);
     expect(page.entries.map((entry) => entry.id)).toEqual(['e2', 'e1']);
 
-    const best = await store.best('p2', 'classic');
+    const best = await store.best('p2', board());
     expect(best?.rank).toBe(1);
     expect(best?.entry.score).toBe(500);
-    expect(redis.zsets.get('tetris:lb:classic')?.size).toBe(2);
+    expect(redis.zsets.get('tetris:lb:v2:classic:pc')?.size).toBe(2);
   });
 
   it('mantiene Tradicional y Caos separados', async () => {
     const store = new RedisLeaderboardStore(new FakeRedis());
     await store.save(makeEntry(), 200);
     await store.save(makeEntry({ id: 'e2', mode: 'chaos', score: 900, playerId: 'p2' }), 200);
-    const classic = await store.top('classic', 10);
-    const chaos = await store.top('chaos', 10);
+    const classic = await store.top(board('classic'), 10);
+    const chaos = await store.top(board('chaos'), 10);
     expect(classic.entries.map((entry) => entry.id)).toEqual(['e1']);
     expect(chaos.entries.map((entry) => entry.id)).toEqual(['e2']);
+  });
+
+  it('mantiene PC y Móvil separados y con claves propias', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisLeaderboardStore(redis);
+    await store.save(makeEntry({ id: 'pc1', platform: 'pc', score: 1000 }), 200);
+    await store.save(makeEntry({ id: 'mov1', platform: 'mobile', score: 700, playerId: 'p2' }), 200);
+    const pc = await store.top(board('classic', 'pc'), 10);
+    const mobile = await store.top(board('classic', 'mobile'), 10);
+    expect(pc.entries.map((entry) => entry.id)).toEqual(['pc1']);
+    expect(mobile.entries.map((entry) => entry.id)).toEqual(['mov1']);
+    expect(redis.zsets.get('tetris:lb:v2:classic:pc')?.size).toBe(1);
+    expect(redis.zsets.get('tetris:lb:v2:classic:mobile')?.size).toBe(1);
+    // La mejor marca personal de cada jugador también es por plataforma.
+    expect((await store.best('p1', board('classic', 'pc')))?.entry.score).toBe(1000);
+    expect(await store.best('p1', board('classic', 'mobile'))).toBeNull();
+  });
+
+  it('conserva las claves históricas de la v1 sin plataforma', () => {
+    expect(leaderboardKey({ mode: 'classic', platform: 'pc', rulesetVersion: 1 })).toBe('tetris:lb:classic');
+    expect(leaderboardKey(board('chaos', 'mobile'))).toBe('tetris:lb:v2:chaos:mobile');
+    expect(boardFieldPrefix({ mode: 'classic', platform: 'pc', rulesetVersion: 1 })).toBe('best:classic');
+    expect(boardFieldPrefix(board('chaos', 'mobile'))).toBe('best:v2:chaos:mobile');
   });
 
   it('purga las entradas fuera del top y borra sus hashes', async () => {
@@ -176,7 +206,7 @@ describe('almacén Redis de la clasificación', () => {
     await store.save(makeEntry({ id: 'low', score: 10 }), 2);
     await store.save(makeEntry({ id: 'mid', score: 20 }), 2);
     await store.save(makeEntry({ id: 'high', score: 30 }), 2);
-    const page = await store.top('classic', 10);
+    const page = await store.top(board(), 10);
     expect(page.total).toBe(2);
     expect(page.entries.map((entry) => entry.id)).toEqual(['high', 'mid']);
   });
@@ -189,7 +219,7 @@ describe('almacén Redis de la clasificación', () => {
     expect(worse.personalBestScore).toBe(500);
     expect(worse.personalBestEntryId).toBe('e1');
     // El hash del perfil conserva la mejor marca.
-    expect((await store.best('p1', 'classic'))?.entry.score).toBe(500);
+    expect((await store.best('p1', board()))?.entry.score).toBe(500);
   });
 
   it('reclama cada runId una sola vez', async () => {

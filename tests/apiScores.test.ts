@@ -52,6 +52,8 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
     lines: 40,
     startLevel: 1,
     durationMs: 120_000,
+    rulesetVersion: 2,
+    platform: 'pc',
     ...overrides
   };
 }
@@ -67,22 +69,47 @@ describe('API /api/scores (handler completo)', () => {
     expect(createdBody.rank).toBe(1);
     expect(createdBody.entry.nickname).toBe('David');
 
-    const classic = await call({ method: 'GET', query: { mode: 'classic', limit: '10' }, ip: '10.0.0.2' });
+    const classic = await call({ method: 'GET', query: { mode: 'classic', platform: 'pc', limit: '10' }, ip: '10.0.0.2' });
     expect(classic.status).toBe(200);
-    const classicBody = classic.body as { total: number; entries: Array<{ nickname: string }> };
+    const classicBody = classic.body as { total: number; platform: string; rulesetVersion: number; entries: Array<{ nickname: string }> };
     expect(classicBody.total).toBe(1);
+    expect(classicBody.platform).toBe('pc');
+    expect(classicBody.rulesetVersion).toBe(2);
     expect(classicBody.entries[0]?.nickname).toBe('David');
 
-    const chaos = await call({ method: 'GET', query: { mode: 'chaos' }, ip: '10.0.0.2' });
+    const chaos = await call({ method: 'GET', query: { mode: 'chaos', platform: 'pc' }, ip: '10.0.0.2' });
     const chaosBody = chaos.body as { total: number; entries: unknown[] };
     expect(chaosBody.total).toBe(0);
     expect(chaosBody.entries).toHaveLength(0);
     expect(classic.headers['Cache-Control']).toBe('no-store');
   });
 
+  it('separa los tableros de PC y Móvil', async () => {
+    await call({ method: 'POST', body: payload({ platform: 'pc', score: 12_000 }) });
+    await call({ method: 'POST', body: payload({ platform: 'mobile', score: 9_000 }) });
+    const pc = await call({ method: 'GET', query: { mode: 'classic', platform: 'pc' }, ip: '10.0.0.5' });
+    const mobile = await call({ method: 'GET', query: { mode: 'classic', platform: 'mobile' }, ip: '10.0.0.5' });
+    const pcBody = pc.body as { total: number; entries: Array<{ score: number }> };
+    const mobileBody = mobile.body as { total: number; entries: Array<{ score: number; platform: string }> };
+    expect(pcBody.total).toBe(1);
+    expect(pcBody.entries[0]?.score).toBe(12_000);
+    expect(mobileBody.total).toBe(1);
+    expect(mobileBody.entries[0]?.score).toBe(9_000);
+    expect(mobileBody.entries[0]?.platform).toBe('mobile');
+  });
+
+  it('un envío v2 sin plataforma se rechaza y la plataforma inválida también', async () => {
+    const noPlatform = await call({ method: 'POST', body: payload({ platform: undefined }), ip: '10.0.0.6' });
+    expect(noPlatform.status).toBe(400);
+    expect((noPlatform.body as { field: string }).field).toBe('platform');
+    const badPlatform = await call({ method: 'GET', query: { mode: 'classic', platform: 'consola' }, ip: '10.0.0.6' });
+    expect(badPlatform.status).toBe(400);
+    expect((badPlatform.body as { field: string }).field).toBe('platform');
+  });
+
   it('devuelve mi mejor marca con playerId', async () => {
     await call({ method: 'POST', body: payload() });
-    const board = await call({ method: 'GET', query: { mode: 'classic', playerId: PLAYER }, ip: '10.0.0.3' });
+    const board = await call({ method: 'GET', query: { mode: 'classic', platform: 'pc', playerId: PLAYER }, ip: '10.0.0.3' });
     const body = board.body as { me?: { rank: number | null } };
     expect(body.me?.rank).toBe(1);
   });

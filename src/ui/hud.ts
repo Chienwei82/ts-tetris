@@ -1,4 +1,5 @@
 import type { BannerStage } from './levelBannerTheme.js';
+import { bannerPlacement } from './levelBannerLayout.js';
 import { ToastQueue } from './toastQueue.js';
 
 export class HUD {
@@ -10,6 +11,7 @@ export class HUD {
   private titleEl: HTMLElement;
   private subEl: HTMLElement;
   private statsEl: HTMLElement;
+  private runSummaryEl: HTMLElement;
   private startOptionsEl: HTMLElement;
   private gaugeFillEl: HTMLElement;
   private gaugeCaptionEl: HTMLElement;
@@ -45,6 +47,7 @@ export class HUD {
     this.scoreEl = q('score'); this.levelEl = q('level'); this.linesEl = q('lines');
     this.toastEl = q('toast'); this.overlayEl = q('overlay');
     this.titleEl = q('overlay-title'); this.subEl = q('overlay-sub'); this.statsEl = q('overlay-stats');
+    this.runSummaryEl = q('run-summary');
     this.startOptionsEl = q('start-options');
     this.gaugeFillEl = q('gauge-fill'); this.gaugeCaptionEl = q('gauge-caption'); this.stageChipEl = q('stage-chip');
     this.bannerEl = q('level-banner'); this.bannerTitleEl = q('level-banner-title'); this.bannerSubEl = q('level-banner-sub'); this.bannerIconEl = q('level-banner-icon');
@@ -128,6 +131,10 @@ export class HUD {
     this.bannerIconEl.textContent = stage.icon;
     this.bannerEl.dataset.stage = stage.id;
     this.bannerEl.dataset.advance = stageChanged ? 'stage' : 'speed';
+    // En móvil/tableta (táctil o pantalla compacta) el cartel pasa a una píldora
+    // en la franja superior del HUD: el banner grande tapaba la pieza al caer.
+    const touch = document.body.classList.contains('touch');
+    this.bannerEl.dataset.placement = bannerPlacement(window.innerWidth, window.innerHeight, touch);
     this.bannerEl.classList.remove('hidden');
     this.bannerEl.classList.remove('show');
     void this.bannerEl.offsetWidth;
@@ -193,8 +200,21 @@ export class HUD {
     this.titleEl.textContent = title;
     this.subEl.innerHTML = subHtml;
     this.statsEl.innerHTML = statsHtml;
+    // El resumen final solo lo rellena `showRunSummary` (fin de partida).
+    this.runSummaryEl.classList.add('hidden');
+    this.runSummaryEl.innerHTML = '';
     this.startOptionsEl.classList.toggle('hidden', !showStartOptions);
     this.overlayEl.classList.remove('hidden-overlay');
   }
-  hideOverlay(): void { this.overlayEl.classList.add('hidden-overlay'); }
+  /** Resumen final de partida (HTML ya construido por `runSummaryHtml`). */
+  showRunSummary(html: string): void {
+    this.runSummaryEl.innerHTML = html;
+    this.runSummaryEl.classList.remove('hidden');
+  }
+  hideOverlay(): void {
+    this.overlayEl.classList.add('hidden-overlay');
+    // El resumen final pertenece al overlay: al ocultarlo se limpia.
+    this.runSummaryEl.classList.add('hidden');
+    this.runSummaryEl.innerHTML = '';
+  }
 }

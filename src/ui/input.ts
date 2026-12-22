@@ -1,4 +1,5 @@
 import { AutoShift } from './autoShift.js';
+import type { ShiftTiming } from './dasSettings.js';
 
 /** Acciones abstractas: teclado y táctil producen las mismas; la lógica no conoce el origen. */
 export interface InputActions {
@@ -23,18 +24,19 @@ export interface InputActions {
    */
   repeatRate?: () => number;
 }
-const DAS = 0.15;
-const ARR = 0.045;
+const DEFAULT_TIMING: ShiftTiming = { dasSec: 0.15, arrSec: 0.045 };
 export class InputController {
   private readonly actions: InputActions;
-  private readonly leftShift = new AutoShift(DAS, ARR);
-  private readonly rightShift = new AutoShift(DAS, ARR);
+  private readonly leftShift: AutoShift;
+  private readonly rightShift: AutoShift;
   private readonly stepLeft = (): void => { this.actions.onLeft(); };
   private readonly stepRight = (): void => { this.actions.onRight(); };
   private readonly cleanups: Array<() => void> = [];
   private enabled = true;
-  constructor(actions: InputActions) {
+  constructor(actions: InputActions, timing: ShiftTiming = DEFAULT_TIMING) {
     this.actions = actions;
+    this.leftShift = new AutoShift(timing.dasSec, timing.arrSec);
+    this.rightShift = new AutoShift(timing.dasSec, timing.arrSec);
     const onKeyDown = (e: KeyboardEvent): void => this.onKeyDown(e);
     const onKeyUp = (e: KeyboardEvent): void => this.onKeyUp(e);
     const onBlur = (): void => this.releaseAll();
@@ -50,6 +52,11 @@ export class InputController {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
     });
+  }
+  /** Ajusta el DAS/ARR en caliente (mismo preset que táctil y mando). */
+  setTiming(dasSec: number, arrSec: number): void {
+    this.leftShift.setTiming(dasSec, arrSec);
+    this.rightShift.setTiming(dasSec, arrSec);
   }
   /** Silencia el teclado mientras un diálogo modal captura la interacción. */
   setEnabled(enabled: boolean): void {

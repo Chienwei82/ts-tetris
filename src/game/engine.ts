@@ -1,11 +1,13 @@
 import { clearFullRows, collides, createGrid, mergePiece, stackHeight } from './board.js';
 import { mulberry32 } from './rng.js';
 import { cellsForPiece, getKicks, shuffledBag } from './pieces.js';
+import { isDifficultClear, scoreClear } from './scoring.js';
+import { classifyTSpin } from './tspin.js';
 import { MutatorDirector } from './mutators/director.js';
 import type { MutatorConfig } from './mutators/config.js';
 import type { MutatorEvent, MutatorHost, WindDir } from './mutators/types.js';
-import { BOLT_BREAKS, CLEAR_TYPE_BONUS, COLS, DRILL_CONE_WIDTH, DRILL_DEPTH, LINES_PER_LEVEL, LINE_POINTS, MAX_LEVEL, SECONDS_PER_LEVEL, SPECIAL_PROBABILITY, TOTAL_ROWS, VISIBLE_ROWS, comboBonusFor } from './types.js';
-import type { ActivePiece, ClearType, GameEvent, GameMode, GamePhase, Grid, LevelProgress, PieceKind, RotationState, Vec2 } from './types.js';
+import { BOLT_BREAKS, COLS, DRILL_CONE_WIDTH, DRILL_DEPTH, LINES_PER_LEVEL, MAX_LEVEL, SECONDS_PER_LEVEL, SPECIAL_PROBABILITY, TOTAL_ROWS, VISIBLE_ROWS, emptyRunStats } from './types.js';
+import type { ActivePiece, ClearType, GameEvent, GameMode, GamePhase, Grid, LevelProgress, PieceKind, RotationState, RunStats, TSpinKind, Vec2 } from './types.js';
 
 export type SpecialKind = 'bomb' | 'bolt' | 'drill' | 'chatarra';
 /** Especiales que pueden salir en Caos (misma probabilidad para todos). */
@@ -59,6 +61,14 @@ export class TetrisEngine implements MutatorHost {
   canHold = true;
   phase: GamePhase = 'ready';
   score = 0; lines = 0; level = 1; combo = -1;
+  /** Estadísticas de la partida para el resumen final (se reinician en `start`). */
+  stats: RunStats = emptyRunStats();
+  /** Última acción sobre la pieza activa: ¿fue una rotación? (T-spin). */
+  private lastActionWasRotation = false;
+  /** Índice del kick SRS usado en la última rotación (4 = kick grande). */
+  private lastKickIndex = 0;
+  /** Racha de clears difíciles consecutivos (Back-to-Back). */
+  private b2bChain = 0;
   /** Líneas totales al empezar el nivel; la regla de líneas es relativa a esta marca. */
   linesAtLevelStart = 0;
   /** Seconds of play accumulated inside the current level (drives the gauge). */
@@ -116,6 +126,8 @@ export class TetrisEngine implements MutatorHost {
     this.grid = createGrid(); this.queue = [];
     this.holdKind = null; this.holdSpecial = null; this.holdDrillUsed = false; this.canHold = true;
     this.score = 0; this.lines = 0; this.level = firstLevel; this.combo = -1;
+    this.stats = emptyRunStats();
+    this.lastActionWasRotation = false; this.lastKickIndex = 0; this.b2bChain = 0;
     this.linesAtLevelStart = 0;
     this.levelTime = 0;
     this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.softDrop = false;
@@ -155,8 +167,14 @@ export class TetrisEngine implements MutatorHost {
     // celda sube ahí, el renderer la recorta en vez de pintarla sobre el marco.
     this.active = { kind, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
     this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.drillUsed = false;
+    this.lastActionWasRotation = false; this.lastKickIndex = 0;
     this.pieceVersion++;
-    if (collides(this.grid, this.activeCells())) { this.phase = 'gameover'; this.emit({ type: 'gameover', scoreGained: this.score }); }
+    if (collides(this.grid, this.activeCells())) {
+      this.phase = 'gameover';
+      this.emit({ type: 'gameover', scoreGained: this.score });
+    } else {
+      this.emit({ type: 'spawn' });
+    }
   }
   activeCells(): Vec2[] {
     if (!this.active) return [];
@@ -232,6 +250,9 @@ export class TetrisEngine implements MutatorHost {
     const next = this.cellsAt(this.active.x, this.active.y - 1);
     if (collides(this.grid, next)) return false;
     this.active.y -= 1;
+    // Caer (gravedad o caída suave) rompe la condición de "última acción: rotación".
+    this.lastActionWasRotation = false;
+    this.lastKickIndex = 0;
     this.pieceVersion++;
     if (softPoints > 0) this.score += softPoints;
     return true;
@@ -242,6 +263,8 @@ export class TetrisEngine implements MutatorHost {
     // de la misma acción (era el salto de 2 cuadros del modo Caos). La tormenta
     // conserva su efecto en el ritmo de repetición (ver `slipperyRepeatBoost`).
     if (!this.shiftLateral(dx)) return false;
+    this.lastActionWasRotation = false;
+    this.lastKickIndex = 0;
     this.pieceVersion++;
     this.emit({ type: 'move' });
     this.resetLockDelay();
@@ -259,6 +282,8 @@ export class TetrisEngine implements MutatorHost {
   pushWind(dir: WindDir): boolean {
     if (this.phase !== 'playing' || !this.active) return false;
     if (!this.shiftLateral(dir)) return false;
+    this.lastActionWasRotation = false;
+    this.lastKickIndex = 0;
     this.pieceVersion++;
     this.resetLockDelay();
     return true;
@@ -291,10 +316,15 @@ export class TetrisEngine implements MutatorHost {
     const from = this.active.rotation;
     const to = (((from + dir) % 4) + 4) % 4 as RotationState;
     const kicks = getKicks(this.active.kind, from, to);
-    for (const k of kicks) {
+    for (let i = 0; i < kicks.length; i++) {
+      const k = kicks[i];
+      if (k === undefined) continue;
       const cells = cellsForPiece(this.active.kind, to, this.active.x + k.x, this.active.y + k.y);
       if (!collides(this.grid, cells)) {
         this.active.rotation = to; this.active.x += k.x; this.active.y += k.y;
+        // El T-spin depende de la última acción y del kick aplicado.
+        this.lastActionWasRotation = true;
+        this.lastKickIndex = i;
         this.pieceVersion++;
         this.emit({ type: 'rotate' }); this.resetLockDelay(); return true;
       }
@@ -312,8 +342,11 @@ export class TetrisEngine implements MutatorHost {
     const landingY = this.ghostY();
     const distance = this.active.y - landingY;
     this.active.y = landingY;
+    // La caída instantánea NO invalida la última rotación: rotar dentro del
+    // hueco y soltar con Espacio sigue contando como T-spin (como en el guideline).
     this.pieceVersion++;
     this.score += distance * 2;
+    this.stats.hardDrops += 1;
     this.emit({ type: 'harddrop', cells: this.activeCells(), distance });
     this.drillSink(); // el taladro tambien se hunde en la caida instantanea
     this.lockPiece();
@@ -323,8 +356,10 @@ export class TetrisEngine implements MutatorHost {
     const cur = this.active.kind;
     const curSpecial = this.special;
     const curUsed = this.drillUsed;
-    if (this.holdKind === null) { this.holdKind = cur; this.holdSpecial = curSpecial; this.holdDrillUsed = curUsed; this.spawn(); }
-    else {
+    if (this.holdKind === null) {
+      this.holdKind = cur; this.holdSpecial = curSpecial; this.holdDrillUsed = curUsed;
+      this.spawn();
+    } else {
       const tmp = this.holdKind; const tmpSpecial = this.holdSpecial; const tmpUsed = this.holdDrillUsed;
       this.holdKind = cur; this.holdSpecial = curSpecial; this.holdDrillUsed = curUsed;
       // El especial viaja con la pieza que sale del hueco (con su estado de taladro).
@@ -332,12 +367,19 @@ export class TetrisEngine implements MutatorHost {
       this.drillUsed = tmpUsed;
       this.active = { kind: tmp, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
       this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0;
+      this.lastActionWasRotation = false; this.lastKickIndex = 0;
       this.pieceVersion++;
-      if (collides(this.grid, this.activeCells())) { this.phase = 'gameover'; this.emit({ type: 'gameover', scoreGained: this.score }); }
+      if (collides(this.grid, this.activeCells())) {
+        this.phase = 'gameover';
+        this.emit({ type: 'gameover', scoreGained: this.score });
+      } else {
+        this.emit({ type: 'spawn' });
+      }
     }
     // A swap that ended the game must not consume the hold slot nor report a hold.
     if (this.phase !== 'playing') return;
     this.canHold = false;
+    this.stats.holds += 1;
     this.emit({ type: 'hold' });
   }
   peekNext(count = 5): PieceKind[] { return this.queue.slice(0, count); }
@@ -491,6 +533,8 @@ export class TetrisEngine implements MutatorHost {
     while (sink > 0 && collides(this.grid, this.cellsAt(this.active.x, this.active.y - sink))) sink--;
     if (sink <= 0) return false;
     this.active.y -= sink;
+    this.lastActionWasRotation = false;
+    this.lastKickIndex = 0;
     this.drillUsed = true;
     this.refreshStackHeight();
     this.gridVersion++; this.pieceVersion++;
@@ -522,19 +566,31 @@ export class TetrisEngine implements MutatorHost {
     if (!this.active) return;
     const cells = this.activeCells();
     const special = this.special;
-    if (special) {
+    const pieceKind = this.active.kind;
+    // T-spin: se clasifica ANTES de fusionar (depende del tablero y de la última acción).
+    const tSpin: TSpinKind = special !== null ? 'none' : classifyTSpin({
+      kind: pieceKind,
+      rotation: this.active.rotation,
+      x: this.active.x,
+      y: this.active.y,
+      grid: this.grid,
+      lastActionWasRotation: this.lastActionWasRotation,
+      lastKickIndex: this.lastKickIndex
+    });
+    this.stats.pieces += 1;
+    if (special !== null) {
       // Los powerups NO son piezas de construccion: aplican su efecto sobre las
       // piezas/bloques y el objeto se consume, sin dejar rastro en la grilla.
       // (El taladro ya aplico su efecto al hundirse: drillSink).
       if (special === 'bomb') this.applyBomb(cells);
       else if (special === 'bolt') this.applyBolt(cells);
       else if (special === 'chatarra') this.applyJunk(cells);
-      // Un powerup no es un clear puntuable: corta la racha igual que una pieza
-      // normal que no limpia líneas. Si no, una bomba podía mantener un combo
-      // vivo sin haber limpiado nada y el bono resultaba imposible de explicar.
+      // Un powerup no es un clear puntuable: corta la racha (y el B2B) igual
+      // que una pieza normal que no limpia líneas.
       this.combo = -1;
+      this.b2bChain = 0;
     } else {
-      mergePiece(this.grid, cells, this.active.kind);
+      mergePiece(this.grid, cells, pieceKind);
       this.refreshStackHeight();
       this.gridVersion++;
       this.emit({ type: 'lock', cells });
@@ -542,13 +598,29 @@ export class TetrisEngine implements MutatorHost {
       if (cleared.length > 0) {
         const n = Math.min(4, cleared.length);
         const clearType = (n === 1 ? 'single' : n === 2 ? 'double' : n === 3 ? 'triple' : 'tetris') as ClearType;
-        const base = LINE_POINTS[n as 1 | 2 | 3 | 4] ?? 0;
-        const typeBonus = CLEAR_TYPE_BONUS[clearType];
-        this.combo += 1;
-        const comboBonus = comboBonusFor(this.combo, this.level);
-        const gained = (base + typeBonus) * this.level + comboBonus;
-        this.score += gained;
+        const perfectClear = stackHeight(this.grid) < 0;
+        const difficult = isDifficultClear(clearType, tSpin);
+        const b2bActive = difficult && this.b2bChain > 0;
+        const combo = this.combo + 1;
+        const scored = scoreClear({
+          lines: n,
+          clearType,
+          tSpin,
+          b2bActive,
+          level: this.level,
+          combo,
+          perfectClear
+        });
+        this.b2bChain = difficult ? this.b2bChain + 1 : 0;
+        this.combo = combo;
+        this.score += scored.total;
         this.lines += cleared.length;
+        this.stats.clears[clearType] += 1;
+        if (tSpin === 'mini') this.stats.tspins.mini += 1;
+        else if (tSpin === 'full') this.stats.tspins.full += 1;
+        this.stats.maxCombo = Math.max(this.stats.maxCombo, combo);
+        this.stats.maxB2b = Math.max(this.stats.maxB2b, this.b2bChain);
+        if (perfectClear) this.stats.perfectClears += 1;
         const levelsGained = Math.floor((this.lines - this.linesAtLevelStart) / LINES_PER_LEVEL);
         const appliedLevels = Math.max(0, Math.min(levelsGained, MAX_LEVEL - this.level));
         if (appliedLevels > 0) {
@@ -564,13 +636,35 @@ export class TetrisEngine implements MutatorHost {
           clearType,
           rows: cleared,
           cells,
-          scoreGained: gained,
+          scoreGained: scored.total,
           level: this.level,
-          comboCount: this.combo > 0 ? this.combo : 0,
+          comboCount: combo > 0 ? combo : 0,
+          tSpin,
+          b2b: this.b2bChain,
+          perfectClear
         });
         if (appliedLevels > 0) this.emit({ type: 'levelup', level: this.level });
-        if (this.combo > 0) this.emit({ type: 'combo', comboCount: this.combo, comboBonus, level: this.level });
-      } else { this.combo = -1; }
+        if (combo > 0) this.emit({ type: 'combo', comboCount: combo, comboBonus: scored.comboBonus, level: this.level });
+      } else {
+        this.combo = -1;
+        this.b2bChain = 0;
+        if (tSpin !== 'none') {
+          // T-spin sin líneas: puntúa por sí solo (no es clear ni alimenta el B2B).
+          const scored = scoreClear({
+            lines: 0,
+            clearType: null,
+            tSpin,
+            b2bActive: false,
+            level: this.level,
+            combo: 0,
+            perfectClear: false
+          });
+          this.score += scored.total;
+          if (tSpin === 'mini') this.stats.tspins.mini += 1;
+          else this.stats.tspins.full += 1;
+          this.emit({ type: 'tspin', kind: tSpin, scoreGained: scored.total });
+        }
+      }
     }
     this.special = null;
     this.canHold = true;
