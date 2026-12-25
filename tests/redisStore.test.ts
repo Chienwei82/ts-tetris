@@ -3,123 +3,34 @@ import type { RedisClient, RedisCommand } from '../server/redis.js';
 import { boardFieldPrefix, RedisLeaderboardStore, leaderboardKey } from '../server/store.js';
 import { RULESET_VERSION } from '../src/leaderboard/types.js';
 import type { GameMode, GamePlatform, LeaderboardBoard, StoredScoreEntry } from '../src/leaderboard/types.js';
+import { FakeRedisCore } from './helpers/fakeRedisCore.js';
 
 /**
  * Redis en memoria con los comandos que usa el almacén. Valida el uso real de
  * ZSET/HASH/SET (orden, purga, idempotencia y contadores) sin red.
  */
 class FakeRedis implements RedisClient {
-  readonly hashes = new Map<string, Map<string, string>>();
-  readonly zsets = new Map<string, Map<string, number>>();
-  readonly strings = new Map<string, string>();
-  readonly ttls = new Map<string, number>();
+  readonly core = new FakeRedisCore();
+  readonly zsets = this.core.zsets;
+  readonly ttls = this.core.ttls;
+  /** Ida y vuelta al servidor (comando suelto o pipeline). */
+  roundTrips = 0;
 
   async command<T>(command: RedisCommand): Promise<T> {
+    this.roundTrips++;
     const parts = command.map(String);
-    const name = parts[0] ?? '';
-    return this.exec(name, parts.slice(1)) as T;
+    return this.core.exec(parts[0] ?? '', parts.slice(1)) as T;
   }
 
   async pipeline(commands: readonly RedisCommand[]): Promise<unknown[]> {
+    // Un pipeline es UNA ida y vuelta (como en Upstash), no una por comando.
+    this.roundTrips++;
     const out: unknown[] = [];
-    for (const command of commands) out.push(await this.command(command));
-    return out;
-  }
-
-  private hash(key: string): Map<string, string> {
-    let hash = this.hashes.get(key);
-    if (!hash) { hash = new Map(); this.hashes.set(key, hash); }
-    return hash;
-  }
-
-  private zset(key: string): Map<string, number> {
-    let set = this.zsets.get(key);
-    if (!set) { set = new Map(); this.zsets.set(key, set); }
-    return set;
-  }
-
-  private order(key: string): string[] {
-    return [...this.zset(key)]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([member]) => member);
-  }
-
-  private exec(name: string, args: string[]): unknown {
-    switch (name) {
-      case 'HSET': {
-        const [key, ...fields] = args;
-        const hash = this.hash(key ?? '');
-        for (let i = 0; i + 1 < fields.length; i += 2) {
-          hash.set(fields[i] ?? '', fields[i + 1] ?? '');
-        }
-        return fields.length / 2;
-      }
-      case 'HGET': return this.hashes.get(args[0] ?? '')?.get(args[1] ?? '') ?? null;
-      case 'HGETALL': {
-        const hash = this.hashes.get(args[0] ?? '');
-        if (!hash || hash.size === 0) return [];
-        const out: string[] = [];
-        for (const [field, value] of hash) out.push(field, value);
-        return out;
-      }
-      case 'ZADD': {
-        this.zset(args[0] ?? '').set(args[2] ?? '', Number(args[1]));
-        return 1;
-      }
-      case 'ZCARD': return this.zsets.get(args[0] ?? '')?.size ?? 0;
-      case 'ZREVRANK': {
-        const index = this.order(args[0] ?? '').indexOf(args[1] ?? '');
-        return index < 0 ? null : index;
-      }
-      case 'ZREVRANGE': {
-        const order = this.order(args[0] ?? '');
-        const start = Number(args[1]);
-        const stop = Number(args[2]);
-        const end = stop < 0 ? order.length + stop + 1 : stop + 1;
-        return order.slice(start, Math.max(start, end));
-      }
-      case 'ZRANGE': {
-        const ascending = [...this.order(args[0] ?? '')].reverse();
-        const start = Number(args[1]);
-        const stop = Number(args[2]);
-        const end = stop < 0 ? ascending.length + stop + 1 : stop + 1;
-        return ascending.slice(start, Math.max(start, end));
-      }
-      case 'ZREM': {
-        const set = this.zsets.get(args[0] ?? '');
-        if (!set) return 0;
-        let removed = 0;
-        for (const member of args.slice(1)) if (set.delete(member)) removed++;
-        return removed;
-      }
-      case 'DEL': {
-        let removed = 0;
-        for (const key of args) {
-          const found = this.hashes.delete(key) || this.zsets.delete(key) || this.strings.delete(key);
-          if (found) removed++;
-        }
-        return removed;
-      }
-      case 'SET': {
-        const [key, value, ...options] = args;
-        if (options.includes('NX') && this.strings.has(key ?? '')) return null;
-        this.strings.set(key ?? '', value ?? '');
-        return 'OK';
-      }
-      case 'EXPIRE':
-        this.ttls.set(args[0] ?? '', Number(args[1]));
-        return 1;
-      case 'EVAL': {
-        // Único script usado: INCR + EXPIRE en el primer hit.
-        const key = args[2] ?? '';
-        const next = Number(this.strings.get(key) ?? '0') + 1;
-        this.strings.set(key, String(next));
-        if (next === 1) this.ttls.set(key, Number(args[3] ?? 0));
-        return next;
-      }
-      default:
-        throw new Error('comando no soportado: ' + name);
+    for (const command of commands) {
+      const parts = command.map(String);
+      out.push(this.core.exec(parts[0] ?? '', parts.slice(1)));
     }
+    return out;
   }
 }
 
@@ -220,6 +131,37 @@ describe('almacén Redis de la clasificación', () => {
     expect(worse.personalBestEntryId).toBe('e1');
     // El hash del perfil conserva la mejor marca.
     expect((await store.best('p1', board()))?.entry.score).toBe(500);
+  });
+
+  it('dos envios del mismo jugador conservan la mejor marca aunque lleguen a la vez', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisLeaderboardStore(redis);
+    const [a, b] = await Promise.all([
+      store.save(makeEntry({ id: 'a', score: 300 }), 200),
+      store.save(makeEntry({ id: 'b', score: 900 }), 200),
+    ]);
+    // El script es atomico: cada llamada ve la marca escrita por la otra.
+    const best = await store.best('p1', board());
+    expect(best?.entry.score).toBe(900);
+    expect(Number(redis.zsets.get('tetris:lb:v2:classic:pc')?.size)).toBe(2);
+    expect(a.improved !== undefined && b.improved !== undefined).toBe(true);
+  });
+
+  it('guarda la partida en una sola ida y vuelta (script atómico)', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisLeaderboardStore(redis);
+    await store.save(makeEntry(), 200);
+    expect(redis.roundTrips).toBe(1);
+  });
+
+  it('lee la mejor marca personal en dos idas y vueltas como máximo', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisLeaderboardStore(redis);
+    await store.save(makeEntry(), 200);
+    redis.roundTrips = 0;
+    const best = await store.best('p1', board());
+    expect(best?.entry.score).toBe(100);
+    expect(redis.roundTrips).toBeLessThanOrEqual(2);
   });
 
   it('reclama cada runId una sola vez', async () => {

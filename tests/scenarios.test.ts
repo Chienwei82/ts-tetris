@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
 import { scenarioForLevel } from '../src/render/scenarios/levelMapping.js';
 import { ScenarioRegistry } from '../src/render/scenarios/scenarioRegistry.js';
-import type { Scenario } from '../src/render/scenarios/scenario.js';
+import type { Scenario, ScenarioLook } from '../src/render/scenarios/scenario.js';
+import { createSceneryScenario } from '../src/render/scenarios/scenario.js';
+import { SCENARIO_META } from '../src/render/scenarios/scenarioCatalog.js';
+import type { SceneParts } from '../src/render/scene.js';
 
 /** Escenarios de prueba con la misma progresión que los reales (3,5,7,9). */
 const SAMPLE = [
@@ -76,5 +80,42 @@ describe('ScenarioRegistry', () => {
     const reg = new ScenarioRegistry();
     reg.register(stub('dup', 1));
     expect(() => reg.register(stub('dup', 2))).toThrow(/duplicado/i);
+  });
+});
+
+describe('createSceneryScenario', () => {
+  it('reparte build/release y libera la GPU de lo que registró el escenario', () => {
+    const geoDispose = vi.fn();
+    const matDispose = vi.fn();
+    const scenario = createSceneryScenario({
+      meta: SCENARIO_META.forest,
+      look: {} as ScenarioLook,
+      build(parts, res) {
+        const geo = new THREE.BoxGeometry(1, 1, 1);
+        geo.dispose = geoDispose;
+        const mat = new THREE.MeshBasicMaterial();
+        mat.dispose = matDispose;
+        const mesh = new THREE.Mesh(geo, mat);
+        parts.scenery.add(mesh);
+        res.meshes.push(mesh);
+        res.geometries.push(geo);
+        res.materials.push(mat);
+      },
+    });
+    expect(scenario.id).toBe('forest');
+    expect(scenario.minLevel).toBe(3);
+    const parts = { scenery: new THREE.Group() } as unknown as SceneParts;
+    scenario.build(parts);
+    expect(parts.scenery.children).toHaveLength(1);
+    scenario.release();
+    expect(parts.scenery.children).toHaveLength(0);
+    expect(geoDispose).toHaveBeenCalledTimes(1);
+    expect(matDispose).toHaveBeenCalledTimes(1);
+    // Reconstruir tras release deja el escenario utilizable otra vez.
+    scenario.build(parts);
+    expect(parts.scenery.children).toHaveLength(1);
+    scenario.release();
+    expect(geoDispose).toHaveBeenCalledTimes(2);
+    expect(matDispose).toHaveBeenCalledTimes(2);
   });
 });

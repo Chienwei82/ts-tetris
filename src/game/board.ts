@@ -1,5 +1,6 @@
 import { COLS, TOTAL_ROWS } from './types.js';
-import type { CellValue, Grid, PieceKind, Vec2 } from './types.js';
+import type { CellValue, Grid, PieceKind, RotationState, Vec2 } from './types.js';
+import { rotationCells } from './pieces.js';
 
 export function createGrid(): Grid {
   const grid: Grid = [];
@@ -22,6 +23,34 @@ export function collides(grid: Grid, cells: Vec2[]): boolean {
     const row = grid[c.y];
     if (row === undefined) return true;
     if (row[c.x] !== 0 && row[c.x] !== undefined) return true;
+  }
+  return false;
+}
+
+/**
+ * Misma regla que `collides(grid, cellsForPiece(...))` pero leyendo la tabla de
+ * rotaciones: no asigna ningún array. La usan los caminos calientes del motor
+ * (buscar hueco, caída instantánea, contacto con el montón, giros).
+ */
+export function collidesAt(
+  grid: Grid,
+  kind: PieceKind,
+  rotation: RotationState,
+  px: number,
+  py: number
+): boolean {
+  const cells = rotationCells(kind, rotation);
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (!c) continue;
+    const x = px + c.x;
+    const y = py + c.y;
+    if (x < 0 || x >= COLS) return true;
+    if (y < 0) return true;
+    if (y >= TOTAL_ROWS) return true;
+    const row = grid[y];
+    if (row === undefined) return true;
+    if (row[x] !== 0 && row[x] !== undefined) return true;
   }
   return false;
 }

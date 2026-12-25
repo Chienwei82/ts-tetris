@@ -58,13 +58,22 @@ export function rotateCCWCell(c: Vec2): Vec2 {
 
 /** Cells of a piece kind in a given rotation state (0 = spawn). */
 export function cellsForRotation(kind: PieceKind, rotation: RotationState): Vec2[] {
-  if (kind === 'O') return BASE_CELLS.O.map((c) => ({ ...c }));
-  const base = BASE_CELLS[kind];
-  const steps = ((rotation % 4) + 4) % 4;
-  let cells = base.map((c) => ({ ...c }));
-  for (let i = 0; i < steps; i++) cells = cells.map(rotateCWCell);
-  return cells;
+  return rotationCells(kind, rotation).map((c) => ({ x: c.x, y: c.y }));
 }
+
+/**
+ * Celdas relativas de una pieza en una rotación, **solo lectura**. Las tablas se
+ * calculan una vez: quien necesite una copia propia llama a `cellsForRotation`.
+ * Así las colisiones y la búsqueda de hueco de la caída instantánea no asignan
+ * memoria.
+ */
+export function rotationCells(kind: PieceKind, rotation: RotationState): readonly Vec2[] {
+  const states = ROTATIONS[kind];
+  const index = ((rotation % 4) + 4) % 4;
+  return states[index] ?? states[0] ?? EMPTY_CELLS;
+}
+
+const EMPTY_CELLS: readonly Vec2[] = [];
 
 /** Absolute board cells for an active piece. */
 export function cellsForPiece(
@@ -73,8 +82,37 @@ export function cellsForPiece(
   px: number,
   py: number
 ): Vec2[] {
-  return cellsForRotation(kind, rotation).map((c) => ({ x: px + c.x, y: py + c.y }));
+  const cells = rotationCells(kind, rotation);
+  const out: Vec2[] = new Array<Vec2>(cells.length);
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (c) out[i] = { x: px + c.x, y: py + c.y };
+  }
+  return out;
 }
+
+/**
+ * Tabla de rotaciones precalculada (7 piezas × 4 estados). La O es idéntica en
+ * las cuatro rotaciones (SRS no la gira) y por eso se repite.
+ */
+const ROTATIONS: Record<PieceKind, readonly (readonly Vec2[])[]> = ((): Record<PieceKind, readonly (readonly Vec2[])[]> => {
+  const table = {} as Record<PieceKind, readonly (readonly Vec2[])[]>;
+  for (const kind of Object.keys(BASE_CELLS) as PieceKind[]) {
+    const base = BASE_CELLS[kind];
+    if (kind === 'O') {
+      table[kind] = [base, base, base, base];
+      continue;
+    }
+    const states: Vec2[][] = [];
+    let current: Vec2[] = base.map((c) => ({ x: c.x, y: c.y }));
+    for (let i = 0; i < 4; i++) {
+      states.push(current);
+      current = current.map(rotateCWCell);
+    }
+    table[kind] = states;
+  }
+  return table;
+})();
 
 type KickTable = Record<string, Vec2[]>;
 

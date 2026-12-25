@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SceneParts } from '../scene.js';
 import type { Scenario, ScenarioLook, ScenarioResources } from './scenario.js';
+import { createSceneryScenario } from './scenario.js';
 import { scenarioRegistry } from './scenarioRegistry.js';
-import { disposeResources } from './scenario.js';
 import { SCENARIO_META } from './scenarioCatalog.js';
 
 const SKY: [number, number, number, number] = [0x050a14, 0x141e30, 0x2a3a5c, 0x4a6a8a];
@@ -40,17 +40,14 @@ function makeBuilding(w: number, h: number, z: number, baseY: number, color: num
   return mesh;
 }
 
-export const cityNight: Scenario = {
-  ...SCENARIO_META.cityNight,
+export const cityNight: Scenario = createSceneryScenario({
+  meta: SCENARIO_META.cityNight,
   look: LOOK,
 
-  build(parts: SceneParts): void {
-    const res: ScenarioResources = { meshes: [], lights: [], materials: [], geometries: [], textures: [], points: [] };
-
-    // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
-    // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
-    // el tablero ni las piezas. Aquí solo se construye la escenografía.
-
+  // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
+  // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
+  // el tablero ni las piezas. Aquí solo se construye la escenografía.
+  build(parts: SceneParts, res: ScenarioResources): void {
     // Siluetas de edificios (van al grupo de escenografía del escenario).
     const specs: Array<[number, number, number, number, number]> = [
       [-40, 26, 14, -44, -12], [-20, 22, 12, -38, -12.5], [0, 30, 16, -46, -11.5],
@@ -83,21 +80,7 @@ export const cityNight: Scenario = {
       res.geometries.push(geo);
       res.materials.push(mat);
     }
-
-    (cityNight as any)._res = res;
   },
-
-  update(): void {
-    // Escenario estático: el movimiento de nubes lo gestiona el stage.
-  },
-
-  release(): void {
-    const res = (cityNight as any)._res as ScenarioResources | undefined;
-    if (res) {
-      disposeResources(res);
-      (cityNight as any)._res = undefined;
-    }
-  },
-};
+});
 
 scenarioRegistry.register(cityNight);

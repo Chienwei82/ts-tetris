@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SceneParts } from '../scene.js';
+import type { ScenarioMeta } from './scenarioCatalog.js';
 
 /** Valores estáticos de un escenario: cielo, niebla, luces y suelo. */
 export interface ScenarioLook {
@@ -55,6 +56,52 @@ export interface ScenarioResources {
   geometries: THREE.BufferGeometry[];
   textures: THREE.Texture[];
   points: THREE.Points[];
+}
+
+/** Bandeja vacía de recursos para que cada escenario registre lo que crea. */
+export function emptyResources(): ScenarioResources {
+  return { meshes: [], lights: [], materials: [], geometries: [], textures: [], points: [] };
+}
+
+/** Especificación de un escenario con escenografía (sin estado propio). */
+export interface SceneryScenarioSpec {
+  readonly meta: ScenarioMeta;
+  readonly look: ScenarioLook;
+  /** Construye la escenografía y registra en `res` todo lo que deba liberarse. */
+  build(parts: SceneParts, res: ScenarioResources): void;
+  /** Animación opcional por frame; por defecto el escenario es estático. */
+  update?(dt: number): void;
+}
+
+/**
+ * Fábrica de escenarios con escenografía. Gestiona el ciclo de vida
+ * build → release (incluida la liberación de GPU) en un cierre: los módulos de
+ * escenario solo aportan datos y construcción, sin estado escondido en el
+ * objeto ni casts a `any` para colgarlo.
+ */
+export function createSceneryScenario(spec: SceneryScenarioSpec): Scenario {
+  let resources: ScenarioResources | null = null;
+  return {
+    id: spec.meta.id,
+    name: spec.meta.name,
+    icon: spec.meta.icon,
+    minLevel: spec.meta.minLevel,
+    look: spec.look,
+    build(parts: SceneParts): void {
+      // Si una vida anterior quedó sin liberar, se limpia antes de reconstruir.
+      if (resources) { disposeResources(resources); resources = null; }
+      const res = emptyResources();
+      spec.build(parts, res);
+      resources = res;
+    },
+    update(dt: number): void { spec.update?.(dt); },
+    release(): void {
+      if (resources) {
+        disposeResources(resources);
+        resources = null;
+      }
+    },
+  };
 }
 
 export function disposeResources(res: ScenarioResources): void {

@@ -62,3 +62,25 @@ describe('puntuación de clears (pura)', () => {
     expect(isDifficultClear(null, 'none')).toBe(false);
   });
 });
+
+describe('tabla de referencia de puntuación (reglas v2)', () => {
+  // Blinda la fórmula: si se retoca `scoreClear`, estos números deben moverse a propósito.
+  const cases: Array<[string, Parameters<typeof scoreClear>[0], number]> = [
+    ['single x1', { lines: 1, clearType: 'single', tSpin: 'none', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 100],
+    ['double x1', { lines: 2, clearType: 'double', tSpin: 'none', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 350],
+    ['triple x1', { lines: 3, clearType: 'triple', tSpin: 'none', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 650],
+    ['tetris x1', { lines: 4, clearType: 'tetris', tSpin: 'none', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 1200],
+    ['tetris x5', { lines: 4, clearType: 'tetris', tSpin: 'none', b2bActive: false, level: 5, combo: 0, perfectClear: false }, 6000],
+    ['tetris B2B x1', { lines: 4, clearType: 'tetris', tSpin: 'none', b2bActive: true, level: 1, combo: 0, perfectClear: false }, 1800],
+    ['T-spin single x1', { lines: 1, clearType: 'single', tSpin: 'full', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 800],
+    ['T-spin double B2B x2', { lines: 2, clearType: 'double', tSpin: 'full', b2bActive: true, level: 2, combo: 0, perfectClear: false }, 3600],
+    ['mini single x1', { lines: 1, clearType: 'single', tSpin: 'mini', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 200],
+    ['mini sin líneas', { lines: 0, clearType: null, tSpin: 'mini', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 100],
+    ['T-spin full sin líneas', { lines: 0, clearType: null, tSpin: 'full', b2bActive: false, level: 1, combo: 0, perfectClear: false }, 400],
+    ['perfect clear single x1', { lines: 1, clearType: 'single', tSpin: 'none', b2bActive: false, level: 1, combo: 0, perfectClear: true }, 900],
+    ['perfect clear tetris x2', { lines: 4, clearType: 'tetris', tSpin: 'none', b2bActive: false, level: 2, combo: 0, perfectClear: true }, 6400],
+  ];
+  it.each(cases)('%s', (_name, input, expected) => {
+    expect(scoreClear(input).total).toBe(expected);
+  });
+});

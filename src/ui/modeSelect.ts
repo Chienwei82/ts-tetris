@@ -1,6 +1,8 @@
 import type { DeviceProfile } from '../platform/device.js';
 import type { ControlMode } from './settings.js';
 import { loadControlMode, saveControlMode } from './settings.js';
+import { trapFocus } from './focusTrap.js';
+import type { FocusTrap } from './focusTrap.js';
 
 export interface ModeSelectOptions {
   root: HTMLElement;
@@ -29,6 +31,8 @@ export class ModeSelect {
   private readonly btnTouch: HTMLButtonElement;
   private readonly cleanups: Array<() => void> = [];
   private open = false;
+  /** Trampa de foco mientras el diálogo modal está abierto. */
+  private trap: FocusTrap | null = null;
 
   constructor(opts: ModeSelectOptions) {
     this.root = opts.root;
@@ -62,12 +66,16 @@ export class ModeSelect {
     this.open = true;
     this.root.classList.remove('hidden-overlay');
     this.onOpenChange(true);
-    this.btnTouch.focus();
+    // Diálogo modal: el foco no debe escaparse a la UI de detrás con Tab.
+    this.trap?.release();
+    this.trap = trapFocus(this.root, this.btnTouch);
   }
 
   hide(): void {
     this.open = false;
     this.root.classList.add('hidden-overlay');
+    this.trap?.release();
+    this.trap = null;
     this.onOpenChange(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
@@ -75,6 +83,8 @@ export class ModeSelect {
   isOpen(): boolean { return this.open; }
 
   dispose(): void {
+    this.trap?.release();
+    this.trap = null;
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
   }

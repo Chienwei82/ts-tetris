@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collides, createGrid } from '../src/game/board.js';
-import { TetrisEngine } from '../src/game/engine.js';
+import { TetrisEngine, gravityInterval } from '../src/game/engine.js';
 import { cellsForPiece, getKicks } from '../src/game/pieces.js';
 import { LINES_PER_LEVEL, MAX_LEVEL, SECONDS_PER_LEVEL, VISIBLE_ROWS } from '../src/game/types.js';
 import type { GameEvent, GameEventType, RotationState } from '../src/game/types.js';
@@ -33,6 +33,24 @@ describe('pieces', () => {
     expect(getKicks('J', 0, 2)).toEqual([{ x: 0, y: 0 }]); // non-adjacent: fallback
   });
 });
+describe('gravityInterval', () => {
+  it('es monotona decreciente entre el nivel 1 y el 20', () => {
+    let prev = gravityInterval(1);
+    expect(prev).toBeCloseTo(1, 5);
+    for (let level = 2; level <= 20; level++) {
+      const next = gravityInterval(level);
+      expect(next).toBeLessThan(prev);
+      prev = next;
+    }
+  });
+
+  it('ancla el nivel 20 en ~0,064 s y respeta el tope por abajo', () => {
+    expect(gravityInterval(20)).toBeCloseTo(0.064, 2);
+    expect(gravityInterval(999)).toBeGreaterThanOrEqual(0.03);
+    expect(gravityInterval(1)).toBeLessThanOrEqual(1);
+  });
+});
+
 describe('collisions', () => {
   it('detects wall collision', () => {
     const g = createGrid();
@@ -276,6 +294,19 @@ describe('dirty-flag versions (gridVersion / pieceVersion)', () => {
     e.hold();
     expect(e.gridVersion).toBe(g0);
     expect(e.pieceVersion).toBeGreaterThan(p0);
+  });
+
+  it('start() limpia las columnas de granizo y roca de la partida anterior', () => {
+    const e = new TetrisEngine({ mode: 'chaos', seed: 42 });
+    e.start();
+    for (let y = 0; y < 6; y++) e.grid[y]![3] = 'I';
+    e.drillStrike(3);
+    e.dropHail([2, 4]);
+    expect(e.drillColumns).toContain(3);
+    expect(e.hailColumns).toEqual([2, 4]);
+    e.start();
+    expect(e.drillColumns).toEqual([]);
+    expect(e.hailColumns).toEqual([]);
   });
 
   it('drill: perfora cono hasta el fondo dejando roca roja R (solo caos)', () => {

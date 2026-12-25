@@ -1,6 +1,6 @@
 import { compareScoreEntries } from '../src/leaderboard/rules.js';
 import type { GameMode, GamePlatform, LeaderboardBoard, StoredScoreEntry } from '../src/leaderboard/types.js';
-import type { RedisClient, RedisCommand } from './redis.js';
+import type { RedisClient } from './redis.js';
 
 /** Resultado de guardar una partida. */
 export interface SaveResult {
@@ -26,9 +26,51 @@ export interface LeaderboardStore {
 
 const PREFIX = 'tetris:';
 const RUN_TTL_SECONDS = 24 * 60 * 60;
-/** INCR + EXPIRE en una sola llamada atómica. */
-const RATE_LIMIT_SCRIPT =
+/** INCR + EXPIRE en una sola llamada atómica (rate limit). */
+export const RATE_LIMIT_SCRIPT =
   "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return n";
+
+/**
+ * Alta atómica de una partida (una sola ida y vuelta): escribe el hash de la
+ * entrada, suma al tablero (ZSET), calcula el puesto real, actualiza la mejor
+ * marca personal del jugador y purga las entradas fuera del top. Al ser un
+ * script Lua, dos envíos simultáneos del mismo jugador ya no pueden pisarse la
+ * marca personal.
+ *
+ * KEYS: [entryKey, leaderboardKey, playerKey]
+ * ARGV: id, nickname, mode, platform, rulesetVersion, score, level, lines,
+ *       startLevel, createdAt, playerId, seed ('' si no hay), maxEntries,
+ *       bestScoreField, bestIdField, entryPrefix
+ * Devuelve: { rank (-1 si no entra), total, mejorPrevio, idMejorPrevio }
+ */
+export const SAVE_SCRIPT = [
+  "local id = ARGV[1]",
+  "local score = tonumber(ARGV[6])",
+  "local maxEntries = tonumber(ARGV[13])",
+  "redis.call('HSET', KEYS[1],",
+  "  'id', id, 'nickname', ARGV[2], 'mode', ARGV[3], 'platform', ARGV[4],",
+  "  'rulesetVersion', ARGV[5], 'score', ARGV[6], 'level', ARGV[7], 'lines', ARGV[8],",
+  "  'startLevel', ARGV[9], 'createdAt', ARGV[10], 'playerId', ARGV[11])",
+  "if ARGV[12] ~= '' then redis.call('HSET', KEYS[1], 'seed', ARGV[12]) end",
+  "redis.call('ZADD', KEYS[2], ARGV[6], id)",
+  "local rank = redis.call('ZREVRANK', KEYS[2], id)",
+  "local total = redis.call('ZCARD', KEYS[2])",
+  "local previous = tonumber(redis.call('HGET', KEYS[3], ARGV[14])) or 0",
+  "local previousId = redis.call('HGET', KEYS[3], ARGV[15]) or ''",
+  "redis.call('HSET', KEYS[3], 'name', ARGV[2])",
+  "if score > previous then",
+  "  redis.call('HSET', KEYS[3], ARGV[14], ARGV[6], ARGV[15], id)",
+  "end",
+  "if total > maxEntries then",
+  "  local stale = redis.call('ZRANGE', KEYS[2], 0, -(maxEntries + 1))",
+  "  if #stale > 0 then",
+  "    redis.call('ZREM', KEYS[2], unpack(stale))",
+  "    for i = 1, #stale do redis.call('DEL', ARGV[16] .. stale[i]) end",
+  "    total = total - #stale",
+  "  end",
+  "end",
+  "return { rank or -1, total, tostring(previous), previousId }"
+].join('\n');
 
 /**
  * Clave del tablero. La v1 conserva su formato histórico (`tetris:lb:<modo>`,
@@ -119,24 +161,6 @@ function parseEntry(value: unknown): StoredScoreEntry | null {
   return entry;
 }
 
-function hashFields(entry: StoredScoreEntry): (string | number)[] {
-  const fields: (string | number)[] = [
-    'id', entry.id,
-    'nickname', entry.nickname,
-    'mode', entry.mode,
-    'platform', entry.platform,
-    'rulesetVersion', entry.rulesetVersion,
-    'score', entry.score,
-    'level', entry.level,
-    'lines', entry.lines,
-    'startLevel', entry.startLevel,
-    'createdAt', entry.createdAt,
-    'playerId', entry.playerId
-  ];
-  if (entry.seed !== undefined) fields.push('seed', entry.seed);
-  return fields;
-}
-
 export class RedisLeaderboardStore implements LeaderboardStore {
   private readonly redis: RedisClient;
 
@@ -145,51 +169,23 @@ export class RedisLeaderboardStore implements LeaderboardStore {
   }
 
   async save(entry: StoredScoreEntry, maxEntries: number): Promise<SaveResult> {
-    const lb = leaderboardKey(entry);
     const fieldPrefix = boardFieldPrefix(entry);
-    const bestScoreField = fieldPrefix + ':score';
-    const bestIdField = fieldPrefix + ':id';
-
-    // Todo en un pipeline ordenado: el ZREVRANK ya ve el ZADD anterior.
-    const first = await this.redis.pipeline([
-      ['HSET', entryKey(entry.id), ...hashFields(entry)],
-      ['ZADD', lb, String(entry.score), entry.id],
-      ['ZREVRANK', lb, entry.id],
-      ['ZCARD', lb],
-      ['HGET', playerKey(entry.playerId), bestScoreField],
-      ['HGET', playerKey(entry.playerId), bestIdField]
+    const reply = await this.redis.command<unknown>([
+      'EVAL', SAVE_SCRIPT, '3',
+      entryKey(entry.id), leaderboardKey(entry), playerKey(entry.playerId),
+      entry.id, entry.nickname, entry.mode, entry.platform, String(entry.rulesetVersion),
+      String(entry.score), String(entry.level), String(entry.lines), String(entry.startLevel),
+      entry.createdAt, entry.playerId, entry.seed === undefined ? '' : String(entry.seed),
+      String(maxEntries), fieldPrefix + ':score', fieldPrefix + ':id', PREFIX + 'entry:'
     ]);
-
-    const rawRank = num(first[2]);
-    const rawTotal = num(first[3]) ?? 0;
-    const previousBest = num(first[4]) ?? 0;
-    const previousBestId = text(first[5]) ?? '';
+    const out = Array.isArray(reply) ? reply : [];
+    const rawRank = num(out[0]);
+    const rawTotal = num(out[1]) ?? 0;
+    const previousBest = num(out[2]) ?? 0;
+    const previousBestId = text(out[3]) ?? '';
     const improved = entry.score > previousBest;
-
-    const profileWrites: RedisCommand[] = [
-      ['HSET', playerKey(entry.playerId), 'name', entry.nickname]
-    ];
-    if (improved) {
-      profileWrites.push([
-        'HSET', playerKey(entry.playerId),
-        bestScoreField, String(entry.score),
-        bestIdField, entry.id
-      ]);
-    }
-    await this.redis.pipeline(profileWrites);
-
-    // Retención: solo las mejores `maxEntries` por modo; se borran sus hashes.
-    if (rawTotal > maxEntries) {
-      const staleReply = await this.redis.command<unknown>(['ZRANGE', lb, '0', String(-(maxEntries + 1))]);
-      const stale = strList(staleReply);
-      if (stale.length > 0) {
-        const cleanup: RedisCommand[] = [['ZREM', lb, ...stale]];
-        for (const id of stale) cleanup.push(['DEL', entryKey(id)]);
-        await this.redis.pipeline(cleanup);
-      }
-    }
-
-    const ranked = rawRank !== null && rawRank < maxEntries;
+    // Un puesto negativo significa que la entrada no quedó dentro del top.
+    const ranked = rawRank !== null && rawRank >= 0 && rawRank < maxEntries;
     return {
       rank: ranked && rawRank !== null ? rawRank + 1 : null,
       total: Math.min(rawTotal, maxEntries),
@@ -222,9 +218,14 @@ export class RedisLeaderboardStore implements LeaderboardStore {
       'HGET', playerKey(playerId), boardFieldPrefix(board) + ':id'
     ]));
     if (!id) return null;
-    const entry = parseEntry(await this.redis.command<unknown>(['HGETALL', entryKey(id)]));
+    // La entrada y el puesto van en un solo pipeline (antes: 3 idas y vueltas).
+    const replies = await this.redis.pipeline([
+      ['HGETALL', entryKey(id)],
+      ['ZREVRANK', leaderboardKey(board), id]
+    ]);
+    const entry = parseEntry(replies[0]);
     if (!entry) return null;
-    const rawRank = num(await this.redis.command<unknown>(['ZREVRANK', leaderboardKey(board), id]));
+    const rawRank = num(replies[1]);
     return { entry, rank: rawRank === null ? null : rawRank + 1 };
   }
 

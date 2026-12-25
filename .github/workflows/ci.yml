@@ -1,0 +1,25 @@
+name: CI
+
+# Comprobaciones mínimas en cada push a main y en cada PR:
+# guardas del proyecto, tests de lógica y build (que incluye los dos type-check).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Guardas del proyecto (sin any ni console en src)
+        run: |
+          ! grep -rn "as any\|: any\b" src api server --include='*.ts'
+          ! grep -rn "console\.log\|console\.info" src --include='*.ts'
+      - run: npm test
+      - run: npm run build

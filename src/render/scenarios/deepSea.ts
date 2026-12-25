@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SceneParts } from '../scene.js';
 import type { Scenario, ScenarioLook, ScenarioResources } from './scenario.js';
+import { createSceneryScenario } from './scenario.js';
 import { scenarioRegistry } from './scenarioRegistry.js';
-import { disposeResources } from './scenario.js';
 import { SCENARIO_META } from './scenarioCatalog.js';
 
 const SKY: [number, number, number, number] = [0x0a1a2a, 0x1a3a4a, 0x2a5a6a, 0x4a8a9a];
@@ -40,17 +40,14 @@ function makeCoral(w: number, h: number, z: number, baseY: number, color: number
   return mesh;
 }
 
-export const deepSea: Scenario = {
-  ...SCENARIO_META.deepSea,
+export const deepSea: Scenario = createSceneryScenario({
+  meta: SCENARIO_META.deepSea,
   look: LOOK,
 
-  build(parts: SceneParts): void {
-    const res: ScenarioResources = { meshes: [], lights: [], materials: [], geometries: [], textures: [], points: [] };
-
-    // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
-    // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
-    // el tablero ni las piezas. Aquí solo se construye la escenografía.
-
+  // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
+  // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
+  // el tablero ni las piezas. Aquí solo se construye la escenografía.
+  build(parts: SceneParts, res: ScenarioResources): void {
     // Corales (van al grupo de escenografía del escenario).
     const specs: Array<[number, number, number, number, number]> = [
       [-34, 20, 10, -36, -11], [-16, 16, 8, -30, -11.5], [2, 18, 9, -34, -10.5],
@@ -67,21 +64,7 @@ export const deepSea: Scenario = {
       res.geometries.push(c.geometry as THREE.BufferGeometry);
       res.materials.push(c.material as THREE.Material);
     }
-
-    (deepSea as any)._res = res;
   },
-
-  update(): void {
-    // Estático; las burbujas son el campo de particulas del weather.
-  },
-
-  release(): void {
-    const res = (deepSea as any)._res as ScenarioResources | undefined;
-    if (res) {
-      disposeResources(res);
-      (deepSea as any)._res = undefined;
-    }
-  },
-};
+});
 
 scenarioRegistry.register(deepSea);

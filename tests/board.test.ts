@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { clearFullRows, createGrid, stackHeight } from '../src/game/board.js';
-import { COLS, TOTAL_ROWS } from '../src/game/types.js';
-import type { Grid } from '../src/game/types.js';
+import { clearFullRows, collides, collidesAt, createGrid, stackHeight } from '../src/game/board.js';
+import { cellsForPiece } from '../src/game/pieces.js';
+import { ALL_KINDS, COLS, TOTAL_ROWS } from '../src/game/types.js';
+import type { Grid, RotationState } from '../src/game/types.js';
 
 function fillRow(grid: Grid, row: number): void {
   for (let c = 0; c < COLS; c++) grid[row]![c] = 'I';
@@ -36,6 +37,26 @@ describe('clearFullRows', () => {
     g[4]![7] = 0;
     expect(clearFullRows(g)).toEqual([]);
     expect(g[4]![7]).toBe(0);
+  });
+});
+
+describe('collidesAt', () => {
+  it('coincide con collides(cellsForPiece) en todas las piezas, rotaciones y posiciones', () => {
+    const g = createGrid();
+    g[0]![0] = 'I';
+    g[3]![5] = 'T';
+    g[10]![9] = 'Z';
+    for (const kind of ALL_KINDS) {
+      for (let r = 0; r < 4; r++) {
+        const rotation = r as RotationState;
+        for (let x = -1; x <= COLS; x++) {
+          for (let y = -1; y <= 6; y++) {
+            expect(collidesAt(g, kind, rotation, x, y))
+              .toBe(collides(g, cellsForPiece(kind, rotation, x, y)));
+          }
+        }
+      }
+    }
   });
 });
 

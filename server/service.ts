@@ -75,7 +75,13 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
     const mode: GameMode = command.mode;
     const boardRef: LeaderboardBoard = { mode, platform: rawPlatform, rulesetVersion: RULESET_VERSION };
     const limit = parseLimit(command.limit);
-    const page = await store.top(boardRef, limit);
+    const playerId = isUuid(command.playerId) ? command.playerId : null;
+    // El tablero y la marca personal no dependen uno del otro: se piden a la
+    // vez (antes eran dos idas y vueltas en serie).
+    const [page, best] = await Promise.all([
+      store.top(boardRef, limit),
+      playerId === null ? Promise.resolve(null) : store.best(playerId, boardRef)
+    ]);
     const response: LeaderboardResponse = {
       mode,
       platform: boardRef.platform,
@@ -83,10 +89,7 @@ export function createScoreService(options: ScoreServiceOptions): ScoreService {
       total: page.total,
       entries: page.entries.map(toPublicEntry)
     };
-    if (isUuid(command.playerId)) {
-      const best = await store.best(command.playerId, boardRef);
-      if (best) response.me = { rank: best.rank, entry: toPublicEntry(best.entry) };
-    }
+    if (best) response.me = { rank: best.rank, entry: toPublicEntry(best.entry) };
     return response;
   }
 
