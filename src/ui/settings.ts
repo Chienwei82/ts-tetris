@@ -13,6 +13,8 @@ const SHAKE_KEY = 'tetris-3d:camera-shake';
 const FLASH_KEY = 'tetris-3d:clear-flash';
 const PATTERNS_KEY = 'tetris-3d:piece-patterns';
 const DAS_TIMING_KEY = 'tetris-3d:das-arr';
+const CONTRAST_KEY = 'tetris-3d:high-contrast';
+const UI_SCALE_KEY = 'tetris-3d:ui-scale';
 
 /** Modo de control elegido por el usuario: teclado/ratón o táctil. */
 export type ControlMode = 'desktop' | 'touch';
@@ -146,6 +148,35 @@ export function savePiecePatterns(on: boolean): void {
 }
 export function saveFxQuality(quality: FxQuality): void {
   try { window.localStorage.setItem(FX_QUALITY_KEY, quality); } catch { /* ignore */ }
+}
+
+/**
+ * Modo de alto contraste (accesibilidad visual): refuerza texto, bordes y
+ * fondos del HUD y deja la hoja del tablero opaca. Apagado por defecto.
+ */
+export function loadHighContrast(): boolean {
+  try {
+    return window.localStorage.getItem(CONTRAST_KEY) === '1';
+  } catch { return false; }
+}
+export function saveHighContrast(on: boolean): void {
+  try { window.localStorage.setItem(CONTRAST_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+}
+
+/** Escalas de interfaz admitidas (porcentaje del tamaño normal). */
+export const UI_SCALES = [100, 110, 125] as const;
+export type UiScale = (typeof UI_SCALES)[number];
+
+/** Tamaño de la interfaz (HUD y barra inferior); por defecto 100 %. */
+export function loadUiScale(): UiScale {
+  try {
+    const raw = Number(window.localStorage.getItem(UI_SCALE_KEY));
+    if (raw === 110 || raw === 125) return raw;
+  } catch { /* storage unavailable */ }
+  return 100;
+}
+export function saveUiScale(scale: UiScale): void {
+  try { window.localStorage.setItem(UI_SCALE_KEY, String(scale)); } catch { /* ignore */ }
 }
 
 /** Sensibilidad DAS/ARR (teclado, táctil y mando). Por defecto: Normal (150/45 ms). */

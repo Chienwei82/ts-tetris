@@ -1,5 +1,8 @@
-export type SoundName = 'move' | 'rotate' | 'lock' | 'clear' | 'tetris' | 'tspin' | 'perfectclear' | 'levelup' | 'harddrop' | 'hold' | 'gameover' | 'pause' | 'thunder' | 'explosion' | 'wind' | 'drill' | 'junk' | 'quake' | 'debris';
+import { resumeSharedAudioContext, sharedAudioContext } from './audioContext.js';
+
+export type SoundName = 'move' | 'rotate' | 'lock' | 'clear' | 'tetris' | 'tspin' | 'perfectclear' | 'levelup' | 'harddrop' | 'hold' | 'gameover' | 'pause' | 'thunder' | 'explosion' | 'wind' | 'drill' | 'junk' | 'quake' | 'debris' | 'fizzle';
 export class SoundFX {
+  /** Contexto compartido con la música (ver `audioContext.ts`). */
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   /** true desde el primer gesto de usuario: la política de autoplay exige crear
@@ -7,20 +10,23 @@ export class SoundFX {
   private unlocked = false;
   enabled = true;
   private ensure(): AudioContext | null {
-    // Sin gesto previo no se crea el contexto: el navegador lo bloquearía y
+    // Sin gesto previo no se usa el contexto: el navegador lo bloquearía y
     // mostraría el warning "The AudioContext was not allowed to start".
     if (!this.enabled || !this.unlocked) return null;
     try {
-      if (!this.ctx) {
-        const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        this.ctx = new AC();
-        this.master = this.ctx.createGain();
+      const ctx = sharedAudioContext();
+      if (!ctx) return null;
+      // Un `master` propio por contexto: la música tiene su propio máster y
+      // ambos cuelgan del destino del contexto compartido.
+      if (this.ctx !== ctx || !this.master) {
+        this.ctx = ctx;
+        this.master = ctx.createGain();
         this.master.gain.value = 0.18;
-        this.master.connect(this.ctx.destination);
+        this.master.connect(ctx.destination);
       }
       // Tras un gesto ya ha habido interacción: reanudar es seguro (sin warning).
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
-      return this.ctx;
+      if (ctx.state === 'suspended') resumeSharedAudioContext();
+      return ctx;
     } catch { return null; }
   }
   /** Llamar desde un gesto de usuario (pointerdown/keydown/touchend/click). */
@@ -72,6 +78,8 @@ export class SoundFX {
       case 'quake': this.tone(48, 0.65, 'sawtooth', 0.9, 0, -12); this.tone(72, 0.5, 'triangle', 0.7, 0.02, -20); this.tone(36, 0.8, 'sine', 0.8, 0.04, -6); break;
       // Golpe de un cubo de papel contra la plataforma.
       case 'debris': this.tone(160, 0.06, 'triangle', 0.35, 0, -70); this.tone(95, 0.08, 'sine', 0.3, 0.01, -30); break;
+      // Powerup sin objetivo: soplo corto que se apaga (el objeto se consume sin efecto).
+      case 'fizzle': this.tone(520, 0.12, 'sine', 0.3, 0, -300); this.tone(300, 0.16, 'triangle', 0.22, 0.05, -150); break;
     }
   }
 }
