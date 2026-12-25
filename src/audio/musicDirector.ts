@@ -8,7 +8,7 @@ import { FADE_OUT_S } from './musicConstants.js';
 import { clamp01 } from './musicPatterns.js';
 import type { GenreId } from './genreProfiles.js';
 import { DEFAULT_GENRE } from './genreProfiles.js';
-import { CROSSFADE_BARS, crossfadeGains } from './genreCrossfader.js';
+import { CROSSFADE_BARS } from './genreCrossfader.js';
 import { pickSeedRandom } from './genreRegistry.js';
 import { tempoForGenre } from './genrePatterns.js';
 import { profileOf } from './genreRegistry.js';
@@ -137,9 +137,6 @@ export class MusicDirector {
     this.engine = incoming;
     this.started = true;
     const secs = Math.max(0.3, this.crossfadeSeconds(next));
-    const curve = new Float32Array(50);
-    for (let i = 0; i < 50; i++) { const t = i / 49; curve[i] = crossfadeGains(t * CROSSFADE_BARS, CROSSFADE_BARS).in; }
-    void curve; // La curva se aplica con el fade lineal de stop(); el Director mantiene el volumen plano para el entrante.
     current.stop(secs);
     window.clearTimeout(this.outgoingTimer);
     const old = this.outgoing;

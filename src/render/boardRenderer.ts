@@ -165,6 +165,8 @@ export class BoardRenderer {
   private dangerLevel: 'safe' | 'warn' | 'danger' = 'safe';
   private dangerPulse = true;
   private dangerOpacity = 0;
+  /** Última opacidad aplicada a la hoja del tablero (evita revalidar el material). */
+  private backdropOpacity = 1;
   /**
    * Congelación visual de 30–50 ms para logros excepcionales. Solo detiene las
    * animaciones de clear/lock y los textos; el motor, los controles y los
@@ -486,6 +488,9 @@ export class BoardRenderer {
   setBackdropOpacity(opacity: number): void {
     const mat = graphPaperMaterial();
     const clamped = Math.max(0.2, Math.min(1, opacity));
+    // `needsUpdate` revalida el programa del material: solo si el valor cambia.
+    if (clamped === this.backdropOpacity) return;
+    this.backdropOpacity = clamped;
     const transparent = clamped < 0.999;
     mat.transparent = transparent;
     mat.opacity = clamped;
@@ -869,14 +874,19 @@ export class BoardRenderer {
    * Zona de aviso superior. Es información de juego, no decoración: se mantiene
    * visible con efectos OFF y con movimiento reducido (en ese caso, sin pulso).
    */
-  setDanger(level: 'safe' | 'warn' | 'danger', pulse = true): void {
-    this.dangerLevel = level;
+  setDanger(level: 'safe' | 'warn' | 'danger', pulse = true): boolean {
+    const pulseChanged = pulse !== this.dangerPulse;
     this.dangerPulse = pulse;
+    // Se llama varias veces por segundo desde el refresco del HUD: si el estado
+    // no cambia, no se toca el material ni se pide un render nuevo.
+    if (level === this.dangerLevel && !pulseChanged) return false;
+    this.dangerLevel = level;
     const visible = level !== 'safe';
     this.dangerMesh.visible = visible;
     const base = level === 'danger' ? 0.22 : level === 'warn' ? 0.12 : 0;
     this.dangerOpacity = base;
     (this.dangerMesh.material as THREE.MeshBasicMaterial).opacity = base;
+    return true;
   }
 
   setSpecialGuide(guide: { kind: string; rows: number[]; cells: Vec2[] } | null): void {

@@ -278,6 +278,19 @@ describe('dirty-flag versions (gridVersion / pieceVersion)', () => {
     expect(e.pieceVersion).toBeGreaterThan(p0);
   });
 
+  it('start() limpia las columnas de granizo y roca de la partida anterior', () => {
+    const e = new TetrisEngine({ mode: 'chaos', seed: 42 });
+    e.start();
+    for (let y = 0; y < 6; y++) e.grid[y]![3] = 'I';
+    e.drillStrike(3);
+    e.dropHail([2, 4]);
+    expect(e.drillColumns).toContain(3);
+    expect(e.hailColumns).toEqual([2, 4]);
+    e.start();
+    expect(e.drillColumns).toEqual([]);
+    expect(e.hailColumns).toEqual([]);
+  });
+
   it('drill: perfora cono hasta el fondo dejando roca roja R (solo caos)', () => {
     const e = new TetrisEngine({ mode: 'chaos', seed: 42 });
     e.start();

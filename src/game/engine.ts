@@ -132,6 +132,9 @@ export class TetrisEngine implements MutatorHost {
     this.levelTime = 0;
     this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.softDrop = false;
     this.slippery = false;
+    // Estado de tormentas: sin esto, una instancia reutilizada arrastraba las
+    // columnas de granizo/roca de la partida anterior.
+    this.hailColumns = []; this.drillColumns = [];
     this.refreshStackHeight();
     this.gridVersion++;
     this.pendingSpecial = this.rollSpecial();

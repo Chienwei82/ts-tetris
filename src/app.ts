@@ -804,7 +804,9 @@ export class GameApp {
 
   private refreshDanger(): void {
     const level = this.dangerLevel();
-    this.board.setDanger(level, this.effectsOn && !prefersReducedMotion());
+    // `setDanger` devuelve si el tablero cambió (la franja de peligro es 3D y
+    // necesita render aunque el refresco del HUD —DOM— no lo pida).
+    if (this.board.setDanger(level, this.effectsOn && !prefersReducedMotion())) this.needsRender = true;
     this.hud.setDanger(level);
   }
 
@@ -1068,7 +1070,6 @@ export class GameApp {
     this.stage.setLevel(lv, true);
     this.intensity.reset();
     this.music.startWithGenreSeed();
-    console.info('[música] género:', this.music.getGenre(), '· semilla:', this.music.getSeed());
     this.lastStageId = bannerStageForLevel(lv).id;
     this.hud.setStageChip(this.activeScenarioLabel(lv));
     this.hud.hideOverlay();
@@ -1545,14 +1546,14 @@ export class GameApp {
       this.refreshGauge();
       this.refreshDanger();
       this.refreshPreviews();
-      frameDirty = true;
+      // El HUD es DOM: refrescarlo NO marca sucio el mundo 3D. Solo se pide un
+      // render si el refresco cambió algo visual del tablero (ver `refreshDanger`).
     }
 
     if (frameDirty || this.needsRender) {
       this.renderer.render(this.scene, this.camera);
       this.needsRender = false;
     }
-    this.needsRender = this.needsRender || frameDirty;
   };
 
   private currentFrame(): Frame {
