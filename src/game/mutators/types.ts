@@ -29,6 +29,13 @@ export interface MutatorHost {
   occupiedColumns(): number[];
   /** Fila más alta ocupada en la columna (o -1). */
   topCell(col: number): number;
+  /**
+   * La pieza recién aparecida sigue en su ventana de gracia: las tormentas que
+   * la golpearían de inmediato (viento, rayo, granizo) esperan.
+   */
+  stormGraceActive(): boolean;
+  /** Columnas que ocupa la pieza activa: rayos y granizo no las eligen como objetivo. */
+  activeColumns(): number[];
 }
 
 /**

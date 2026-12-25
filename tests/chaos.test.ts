@@ -217,3 +217,61 @@ describe('guía de impacto del powerup (specialPreview)', () => {
 });
 
 });
+describe('powerups: bomba que puntúa y aviso sin objetivo (B3/B4)', () => {
+  it('bomba que revienta filas las puntúa como double y conserva el combo', () => {
+    const events: GameEvent[] = [];
+    const e = new TetrisEngine({ rng: seqRng(), mode: 'chaos', seed: 3, onEvent: (ev) => events.push(ev) });
+    e.start();
+    fillRows(e, 0, 3); // monton hasta la fila 3
+    e.combo = 2;
+    e.active = { kind: 'I', rotation: 0, x: 2, y: 12 };
+    e.special = 'bomb';
+    e.hardDrop(); // la I aterriza sobre la fila 4 → revienta 3 y 4
+    expect(e.lines).toBe(2);
+    expect(e.stats.clears.double).toBe(1);
+    expect(e.combo).toBe(3); // el clear de la bomba encadena racha
+    const bomb = events.find((ev) => ev.type === 'bomb');
+    expect(bomb?.type === 'bomb' && bomb.linesCleared).toBe(2);
+    expect(bomb?.type === 'bomb' && bomb.scoreGained).toBeGreaterThan(0);
+    const clear = events.find((ev) => ev.type === 'clear');
+    expect(clear?.type === 'clear' && clear.source).toBe('bomb');
+    expect(clear?.type === 'clear' && clear.clearType).toBe('double');
+    expect(e.score).toBeGreaterThan(0);
+  });
+
+  it('bomba sobre el vacío no puntúa y avisa (fizzle)', () => {
+    const events: GameEvent[] = [];
+    const e = new TetrisEngine({ rng: seqRng(), mode: 'chaos', seed: 3, onEvent: (ev) => events.push(ev) });
+    e.start();
+    e.active = { kind: 'O', rotation: 0, x: 4, y: 6 };
+    e.special = 'bomb';
+    e.hardDrop();
+    expect(events.some((ev) => ev.type === 'bomb')).toBe(false);
+    expect(events.some((ev) => ev.type === 'clear')).toBe(false);
+    expect(events.find((ev) => ev.type === 'fizzle')).toEqual({ type: 'fizzle', special: 'bomb' });
+    expect(e.lines).toBe(0);
+    expect(e.stats.clears.double).toBe(0);
+  });
+
+  it('rayo sin objetivos avisa (fizzle)', () => {
+    const events: GameEvent[] = [];
+    const e = new TetrisEngine({ rng: seqRng(), mode: 'chaos', seed: 4, onEvent: (ev) => events.push(ev) });
+    e.start();
+    e.active = { kind: 'O', rotation: 0, x: 5, y: 2 };
+    e.special = 'bolt';
+    e.hardDrop();
+    expect(events.some((ev) => ev.type === 'bolt')).toBe(false);
+    expect(events.find((ev) => ev.type === 'fizzle')).toEqual({ type: 'fizzle', special: 'bolt' });
+  });
+
+  it('taladro que no se hunde avisa al fijarse (fizzle)', () => {
+    const events: GameEvent[] = [];
+    const e = new TetrisEngine({ rng: seqRng(), mode: 'chaos', seed: 4, onEvent: (ev) => events.push(ev) });
+    e.start();
+    e.active = { kind: 'O', rotation: 0, x: 5, y: 0 };
+    e.special = 'drill';
+    e.hardDrop(); // en el suelo no hay nada que perforar
+    expect(events.some((ev) => ev.type === 'drill')).toBe(false);
+    expect(events.find((ev) => ev.type === 'fizzle')).toEqual({ type: 'fizzle', special: 'drill' });
+  });
+});
