@@ -44,9 +44,17 @@ envío de puntaje se puede reintentar.
 npm test         # tests de lógica (vitest 5, 378 tests)
 npm run build    # type-check (tsc 7 nativo) + type-check del API + bundle Rolldown/Oxc
 npm run preview  # sirve dist/ (también en LAN: http://<tu-IP>:4173)
+npm run test:e2e       # tests de navegador: e2e, responsive (6 tamaños) y consola limpia
+npm run test:e2e:perf  # presupuesto de frame time p95, aislado (1 worker)
 npm run curate   # (opcional) regenera las semillas curadas de la música
 npm run shots    # (opcional) regenera las capturas del README (ver tools/screenshots.mjs)
 ```
+
+Los tests de navegador usan **Playwright** (devDependency) y el bundle de producción:
+`npm run test:e2e` construye y sirve `dist/` por su cuenta. La primera vez hay que
+descargar el navegador: `npx playwright install chromium`. La API de clasificación,
+la analítica de Vercel y las fuentes externas se simulan en los tests, así que no
+hace falta red ni `vercel dev` (y la consola del navegador debe quedar vacía).
 
 ## Controles
 
@@ -327,6 +335,12 @@ src/
   tools/     fuera del bundle: curate-seeds.ts (npm run curate) puntúa semillas;
              screenshots.mjs (npm run shots) genera las capturas del README;
              touch-layout-check.mjs valida la ergonomía del layout táctil (node)
+  tests/e2e/ tests de navegador (Playwright, fuera de vitest):
+             smoke.e2e.ts      inicio → jugar → pausa → ayuda → Top → fin de partida → envío → reinicio
+             touch.e2e.ts      controles táctiles jugables, sin solapes y dentro del viewport
+             responsive.e2e.ts seis tamaños (390×844 … 1280×800) con capturas adjuntas
+             perf.e2e.ts       presupuesto de frame time p95 (@perf, se corre aislado)
+             support.ts        almacenamiento sembrado, API/analítica/fuentes simuladas y vigilante de consola
   app.ts      GameApp: composition root (estado, bucle de render con render condicional
               por frame sucio, música, efectos y entrada unificada)
   app/        Controladores extraídos de GameApp:
@@ -344,8 +358,13 @@ La lógica (`src/game`) no importa three.js ni el DOM: se prueba sin navegador.
 - **Stack**: Vite 8 con **Rolldown + Oxc** (ya sin esbuild/Rollup), **TypeScript 7** nativo (tsc en Go,
   ~10× más rápido que el compilador JS), three.js **r186** y Vitest **5**. Target ES2023.
 - **CI con guardas**: `.github/workflows/ci.yml` ejecuta en cada push a `main` y en cada PR
-  los tests, el build (que incluye ambos type-check) y dos guardas —sin `any` en `src`/`api`/`server`
-  y sin `console` en `src`—.
+  los tests, el build (que incluye ambos type-check), dos guardas —sin `any` en `src`/`api`/`server`
+  y sin `console` en `src`— y los tests de navegador con **Playwright** sobre el bundle de producción:
+  flujo completo (inicio → juego → pausa → ayuda → Top → fin de partida → envío → reinicio),
+  controles táctiles, seis tamaños responsive con capturas adjuntas, consola del navegador
+  limpia (sin errores ni avisos) y presupuesto de **frame time p95** (trabajo de CPU por
+  frame ≤ 10 ms, medido aislado; la cadencia real se informa pero solo se presupuesta con
+  `PERF_FRAME_P95_MS`, porque en CI el render es por software).
 - **TS estricto y borrable**: `strict` + `noUncheckedIndexedAccess` + `noUnusedLocals/Parameters`,
   `verbatimModuleSyntax` y `erasableSyntaxOnly` (sin enums ni *parameter properties*): el código
   también es válido para el *type stripping* nativo de Node. Tipado sin `any`.
