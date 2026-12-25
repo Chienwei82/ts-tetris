@@ -1,15 +1,18 @@
 /**
  * Captura de pantallas para el README (fuera del bundle).
  *
- * Requiere `playwright` instalado localmente (no es dependencia del proyecto):
- *   npm i --no-save playwright && npx playwright install chromium
+ * Usa `playwright`, que ya es devDependency del proyecto (`npm i` lo instala);
+ * solo hay que descargar el navegador una vez:
+ *   npx playwright install chromium
  *
  * Uso (con el preview de producción ya servido en :4173):
  *   npm run build && npm run preview &
- *   node tools/screenshots.mjs
+ *   npm run shots
  *
  * Si Playwright tiene Chromium instalado pero no el shell headless, se puede
  * apuntar al binario concreto con `CHROME_PATH=/ruta/a/chrome npm run shots`.
+ * Sin `CHROME_PATH` se lanza el Chromium completo en modo headless nuevo
+ * (`channel: 'chromium'`), que no necesita el `chromium-headless-shell` aparte.
  */
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -59,7 +62,7 @@ async function shot(browser, { name, viewport, deviceScaleFactor = 1, isMobile =
 }
 
 await mkdir(OUT, { recursive: true });
-const browser = await chromium.launch(CHROME_PATH ? { executablePath: CHROME_PATH } : {});
+const browser = await chromium.launch(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: 'chromium' });
 try {
   await shot(browser, { name: 'desktop.jpg', viewport: { width: 1280, height: 800 } });
   await shot(browser, { name: 'mobile-portrait.jpg', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true });

@@ -57,7 +57,7 @@ function report(name, boxes, vp) {
   return ok;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chromium' });
 let allOk = true;
 try {
   for (const { name, viewport } of [

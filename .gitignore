@@ -16,6 +16,15 @@ dist-ssr/
 # Tests / cobertura
 coverage/
 
+# Captura de diagnóstico del chequeo de layout táctil (tools/touch-layout-check.mjs)
+docs/screenshots/_touch-check-*.png
+
+# Tests de navegador (Playwright): informes y artefactos de cada ejecución
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
 # Logs
 *.log
 npm-debug.log*
