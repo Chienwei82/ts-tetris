@@ -1,4 +1,4 @@
-import { clearFullRows, collides, createGrid, mergePiece, stackHeight } from './board.js';
+import { clearFullRows, collidesAt, createGrid, mergePiece, stackHeight } from './board.js';
 import { mulberry32 } from './rng.js';
 import { cellsForPiece, getKicks, shuffledBag } from './pieces.js';
 import { isDifficultClear, scoreClear } from './scoring.js';
@@ -172,12 +172,17 @@ export class TetrisEngine implements MutatorHost {
     this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.drillUsed = false;
     this.lastActionWasRotation = false; this.lastKickIndex = 0;
     this.pieceVersion++;
-    if (collides(this.grid, this.activeCells())) {
+    if (this.collidesActive()) {
       this.phase = 'gameover';
       this.emit({ type: 'gameover', scoreGained: this.score });
     } else {
       this.emit({ type: 'spawn' });
     }
+  }
+  /** Colisión de la pieza activa en su posición actual (sin asignar celdas). */
+  private collidesActive(): boolean {
+    if (!this.active) return false;
+    return collidesAt(this.grid, this.active.kind, this.active.rotation, this.active.x, this.active.y);
   }
   activeCells(): Vec2[] {
     if (!this.active) return [];
@@ -189,8 +194,9 @@ export class TetrisEngine implements MutatorHost {
   }
   ghostY(): number {
     if (!this.active) return 0;
+    const { kind, rotation, x } = this.active;
     let y = this.active.y;
-    while (!collides(this.grid, this.cellsAt(this.active.x, y - 1))) y--;
+    while (!collidesAt(this.grid, kind, rotation, x, y - 1)) y--;
     return y;
   }
   ghostCells(): Vec2[] {
@@ -199,7 +205,8 @@ export class TetrisEngine implements MutatorHost {
   }
   private touchingGround(): boolean {
     if (!this.active) return false;
-    return collides(this.grid, this.cellsAt(this.active.x, this.active.y - 1));
+    const { kind, rotation, x, y } = this.active;
+    return collidesAt(this.grid, kind, rotation, x, y - 1);
   }
   update(dt: number): void {
     if (this.phase !== 'playing' || !this.active) return;
@@ -250,8 +257,8 @@ export class TetrisEngine implements MutatorHost {
   }
   private stepDown(softPoints: number): boolean {
     if (!this.active) return false;
-    const next = this.cellsAt(this.active.x, this.active.y - 1);
-    if (collides(this.grid, next)) return false;
+    const { kind, rotation, x } = this.active;
+    if (collidesAt(this.grid, kind, rotation, x, this.active.y - 1)) return false;
     this.active.y -= 1;
     // Caer (gravedad o caída suave) rompe la condición de "última acción: rotación".
     this.lastActionWasRotation = false;
@@ -276,8 +283,8 @@ export class TetrisEngine implements MutatorHost {
   /** Desplaza la pieza una celda si cabe. No emite eventos ni reinicia el lock. */
   private shiftLateral(dx: -1 | 1): boolean {
     if (!this.active) return false;
-    const next = this.cellsAt(this.active.x + dx, this.active.y);
-    if (collides(this.grid, next)) return false;
+    const { kind, rotation, x, y } = this.active;
+    if (collidesAt(this.grid, kind, rotation, x + dx, y)) return false;
     this.active.x += dx;
     return true;
   }
@@ -322,9 +329,10 @@ export class TetrisEngine implements MutatorHost {
     for (let i = 0; i < kicks.length; i++) {
       const k = kicks[i];
       if (k === undefined) continue;
-      const cells = cellsForPiece(this.active.kind, to, this.active.x + k.x, this.active.y + k.y);
-      if (!collides(this.grid, cells)) {
-        this.active.rotation = to; this.active.x += k.x; this.active.y += k.y;
+      const tx = this.active.x + k.x;
+      const ty = this.active.y + k.y;
+      if (!collidesAt(this.grid, this.active.kind, to, tx, ty)) {
+        this.active.rotation = to; this.active.x = tx; this.active.y = ty;
         // El T-spin depende de la última acción y del kick aplicado.
         this.lastActionWasRotation = true;
         this.lastKickIndex = i;
@@ -372,7 +380,7 @@ export class TetrisEngine implements MutatorHost {
       this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0;
       this.lastActionWasRotation = false; this.lastKickIndex = 0;
       this.pieceVersion++;
-      if (collides(this.grid, this.activeCells())) {
+      if (this.collidesActive()) {
         this.phase = 'gameover';
         this.emit({ type: 'gameover', scoreGained: this.score });
       } else {
@@ -533,7 +541,7 @@ export class TetrisEngine implements MutatorHost {
       if (row) row[c.x] = 0;
     }
     let sink = Math.min(DRILL_DEPTH, minY);
-    while (sink > 0 && collides(this.grid, this.cellsAt(this.active.x, this.active.y - sink))) sink--;
+    while (sink > 0 && collidesAt(this.grid, this.active.kind, this.active.rotation, this.active.x, this.active.y - sink)) sink--;
     if (sink <= 0) return false;
     this.active.y -= sink;
     this.lastActionWasRotation = false;

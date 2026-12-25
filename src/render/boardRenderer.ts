@@ -176,6 +176,10 @@ export class BoardRenderer {
   private specialBaseY = 0;
   private specialClock = 0;
   private seenScratch = new Set<number>();
+  /** Conjuntos reutilizados por `syncLocked` (antes se creaban 3 por llamada). */
+  private readonly seenHail = new Set<number>();
+  private readonly seenDrill = new Set<number>();
+  private readonly seenJunk = new Set<number>();
   private activeGroup = new THREE.Group();
   private ghostGroup = new THREE.Group();
   private clearingRows = new Map<number, { t: number; delay: number; meshes: THREE.Group[] }>();
@@ -503,12 +507,15 @@ export class BoardRenderer {
     if (this.clearingRows.size > 0) return;
     const seen = this.seenScratch;
     seen.clear();
-    const seenHail = new Set<number>();
+    const seenHail = this.seenHail;
+    seenHail.clear();
     let changed = false;
     let hailChanged = false;
-    const seenDrill = new Set<number>();
+    const seenDrill = this.seenDrill;
+    seenDrill.clear();
     let drillChanged = false;
-    const seenJunk = new Set<number>();
+    const seenJunk = this.seenJunk;
+    seenJunk.clear();
     let junkChanged = false;
     for (let r = 0; r < VISIBLE_ROWS; r++) {
       const row = grid[r];

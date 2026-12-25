@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-interface P { pos: THREE.Vector3; vel: THREE.Vector3; life: number; maxLife: number; color: THREE.Color; phase: number; }
 
 /** White paper-scrap sprite tinted per-vertex. */
 let confettiTex: THREE.CanvasTexture | null = null;
@@ -94,20 +93,43 @@ export function setSpriteAlpha(mat: THREE.ShaderMaterial, alpha: number): void {
   if (u) u.value = alpha;
 }
 
+/** Capacidad del pool de partículas (fijada por diseño). */
+const MAX_PARTICLES = 900;
+/** Color reutilizable para teñir cada ráfaga (sin clones por partícula). */
+const burstColor = new THREE.Color();
+
 export class ParticleSystem {
   readonly points: THREE.Points;
   private geo = new THREE.BufferGeometry();
   private mat: THREE.ShaderMaterial;
-  private parts: P[] = [];
-  private max = 900;
   private drawn = false;
   private posAttr: THREE.BufferAttribute;
   private colAttr: THREE.BufferAttribute;
   private alphaAttr: THREE.BufferAttribute;
+  /**
+   * Estado físico en arrays planos (estructura de arrays) con anillo: apenas
+   * objetos por partícula. El anillo pisa la más antigua cuando el pool está
+   * lleno (antes un `shift()` O(n) por partícula).
+   */
+  private readonly px = new Float32Array(MAX_PARTICLES);
+  private readonly py = new Float32Array(MAX_PARTICLES);
+  private readonly pz = new Float32Array(MAX_PARTICLES);
+  private readonly vx = new Float32Array(MAX_PARTICLES);
+  private readonly vy = new Float32Array(MAX_PARTICLES);
+  private readonly vz = new Float32Array(MAX_PARTICLES);
+  private readonly life = new Float32Array(MAX_PARTICLES);
+  private readonly maxLife = new Float32Array(MAX_PARTICLES);
+  private readonly colorR = new Float32Array(MAX_PARTICLES);
+  private readonly colorG = new Float32Array(MAX_PARTICLES);
+  private readonly colorB = new Float32Array(MAX_PARTICLES);
+  private readonly phase = new Float32Array(MAX_PARTICLES);
+  /** Ranura de la partícula más antigua (la siguiente a pisar con el anillo lleno). */
+  private head = 0;
+  private count = 0;
   constructor() {
-    const pos = new Float32Array(this.max * 3);
-    const col = new Float32Array(this.max * 3);
-    const alp = new Float32Array(this.max);
+    const pos = new Float32Array(MAX_PARTICLES * 3);
+    const col = new Float32Array(MAX_PARTICLES * 3);
+    const alp = new Float32Array(MAX_PARTICLES);
     this.posAttr = new THREE.BufferAttribute(pos, 3);
     this.colAttr = new THREE.BufferAttribute(col, 3);
     this.alphaAttr = new THREE.BufferAttribute(alp, 1);
@@ -122,24 +144,55 @@ export class ParticleSystem {
     this.points.frustumCulled = false;
     this.geo.setDrawRange(0, 0);
   }
+  /** Reserva una ranura: amplía hasta el máximo y, lleno, pisa la más antigua. */
+  private allocSlot(): number {
+    if (this.count < MAX_PARTICLES) {
+      const slot = (this.head + this.count) % MAX_PARTICLES;
+      this.count++;
+      return slot;
+    }
+    const slot = this.head;
+    this.head = (this.head + 1) % MAX_PARTICLES;
+    return slot;
+  }
+  /** Mueve una partícula viva de una ranura a otra (compactación del anillo). */
+  private moveSlot(from: number, to: number): void {
+    this.px[to] = this.px[from] ?? 0;
+    this.py[to] = this.py[from] ?? 0;
+    this.pz[to] = this.pz[from] ?? 0;
+    this.vx[to] = this.vx[from] ?? 0;
+    this.vy[to] = this.vy[from] ?? 0;
+    this.vz[to] = this.vz[from] ?? 0;
+    this.life[to] = this.life[from] ?? 0;
+    this.maxLife[to] = this.maxLife[from] ?? 0;
+    this.colorR[to] = this.colorR[from] ?? 0;
+    this.colorG[to] = this.colorG[from] ?? 0;
+    this.colorB[to] = this.colorB[from] ?? 0;
+    this.phase[to] = this.phase[from] ?? 0;
+  }
   burst(origin: THREE.Vector3, colorHex: number, count: number, speed: number, up = 2): void {
-    const color = new THREE.Color(colorHex);
     for (let i = 0; i < count; i++) {
-      if (this.parts.length >= this.max) this.parts.shift();
+      const slot = this.allocSlot();
       const a = Math.random() * Math.PI * 2;
       const r = (0.3 + Math.random() * 0.7) * speed;
-      this.parts.push({
-        pos: new THREE.Vector3(origin.x + (Math.random() - 0.5) * 0.6, origin.y + (Math.random() - 0.5) * 0.6, origin.z + (Math.random() - 0.5) * 0.6),
-        vel: new THREE.Vector3(Math.cos(a) * r, Math.random() * up + 1, Math.sin(a) * r * 0.5 + 0.8),
-        life: 0, maxLife: 0.7 + Math.random() * 0.7,
-        color: color.clone().offsetHSL((Math.random() - 0.5) * 0.05, 0.02, Math.random() * 0.18),
-        phase: Math.random() * Math.PI * 2
-      });
+      this.px[slot] = origin.x + (Math.random() - 0.5) * 0.6;
+      this.py[slot] = origin.y + (Math.random() - 0.5) * 0.6;
+      this.pz[slot] = origin.z + (Math.random() - 0.5) * 0.6;
+      this.vx[slot] = Math.cos(a) * r;
+      this.vy[slot] = Math.random() * up + 1;
+      this.vz[slot] = Math.sin(a) * r * 0.5 + 0.8;
+      this.life[slot] = 0;
+      this.maxLife[slot] = 0.7 + Math.random() * 0.7;
+      burstColor.setHex(colorHex).offsetHSL((Math.random() - 0.5) * 0.05, 0.02, Math.random() * 0.18);
+      this.colorR[slot] = burstColor.r;
+      this.colorG[slot] = burstColor.g;
+      this.colorB[slot] = burstColor.b;
+      this.phase[slot] = Math.random() * Math.PI * 2;
     }
   }
   update(dt: number): void {
     // Idle burst pool: skip all buffer uploads when no scrap is alive.
-    if (this.parts.length === 0) {
+    if (this.count === 0) {
       if (this.drawn) { this.drawn = false; this.geo.setDrawRange(0, 0); }
       return;
     }
@@ -147,29 +200,39 @@ export class ParticleSystem {
     const pos = this.posAttr.array as Float32Array;
     const col = this.colAttr.array as Float32Array;
     const alp = this.alphaAttr.array as Float32Array;
+    const { px, py, pz, vx, vy, vz, life, maxLife, colorR, colorG, colorB, phase } = this;
     let w = 0;
-    for (const p of this.parts) {
-      p.life += dt;
-      if (p.life >= p.maxLife) continue;
+    let i = 0;
+    while (i < this.count) {
+      const slot = (this.head + i) % MAX_PARTICLES;
+      const nextLife = (life[slot] ?? 0) + dt;
+      if (nextLife >= (maxLife[slot] ?? 0)) {
+        // Muerta: la última viva ocupa su ranura y se reevalúa el hueco.
+        const last = (this.head + this.count - 1) % MAX_PARTICLES;
+        if (slot !== last) this.moveSlot(last, slot);
+        this.count--;
+        continue;
+      }
+      life[slot] = nextLife;
+      const ph = phase[slot] ?? 0;
       // paper scraps flutter down slowly instead of ballistic neon sparks
-      p.vel.y -= 3.4 * dt;
-      p.vel.multiplyScalar(1 - 1.1 * dt);
-      p.pos.addScaledVector(p.vel, dt);
-      p.pos.x += Math.sin(p.life * 6 + p.phase) * dt * 1.2;
-      p.pos.z += Math.cos(p.life * 5 + p.phase) * dt * 0.5;
-      const k = 1 - p.life / p.maxLife;
-      pos[w * 3] = p.pos.x; pos[w * 3 + 1] = p.pos.y; pos[w * 3 + 2] = p.pos.z;
-      col[w * 3] = p.color.r; col[w * 3 + 1] = p.color.g; col[w * 3 + 2] = p.color.b;
+      const damp = 1 - 1.1 * dt;
+      const nvx = (vx[slot] ?? 0) * damp;
+      const nvy = ((vy[slot] ?? 0) - 3.4 * dt) * damp;
+      const nvz = (vz[slot] ?? 0) * damp;
+      vx[slot] = nvx; vy[slot] = nvy; vz[slot] = nvz;
+      const x = (px[slot] ?? 0) + nvx * dt + Math.sin(nextLife * 6 + ph) * dt * 1.2;
+      const y = (py[slot] ?? 0) + nvy * dt;
+      const z = (pz[slot] ?? 0) + nvz * dt + Math.cos(nextLife * 5 + ph) * dt * 0.5;
+      px[slot] = x; py[slot] = y; pz[slot] = z;
+      const k = 1 - nextLife / (maxLife[slot] ?? 1);
+      const o = w * 3;
+      pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+      col[o] = colorR[slot] ?? 0; col[o + 1] = colorG[slot] ?? 0; col[o + 2] = colorB[slot] ?? 0;
       alp[w] = k * k;
       w++;
+      i++;
     }
-    // Compact in place: no per-frame array allocation on the render loop.
-    let alive = 0;
-    for (let i = 0; i < this.parts.length; i++) {
-      const p = this.parts[i];
-      if (p && p.life < p.maxLife) this.parts[alive++] = p;
-    }
-    this.parts.length = alive;
     this.geo.setDrawRange(0, w);
     this.posAttr.needsUpdate = true;
     this.colAttr.needsUpdate = true;
