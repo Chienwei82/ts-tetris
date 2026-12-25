@@ -4,7 +4,8 @@ import type { ClearType, Grid, PieceKind, Vec2 } from '../game/types.js';
 import { BOARD_D, BOARD_H, BOARD_W, cellToWorld } from './constants.js';
 import { INK, activeOutlineMaterial, blockMaterial, cardboardMaterial, graphPaperMaterial, outlineMaterial, tapeMaterial } from './materials.js';
 import { ParticleSystem } from './particles.js';
-import { ACTIVE_STIFFNESS, GHOST_STIFFNESS, criticalDamping, isSettled, matchByProximity, stepSpring } from './motionSpring.js';
+import { ACTIVE_STIFFNESS, GHOST_STIFFNESS, criticalDamping, isSettled, stepSpring } from './motionSpring.js';
+import { createReconcileScratch, reconcileSprings } from './springSet.js';
 // Materiales del tablero: `fog: false` en todos — la niebla del fondo es para el
 // horizonte y no debe teñir el plano de juego (piezas, panel, fantasmas, guías).
 const ghostMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, depthWrite: false, fog: false });
@@ -115,13 +116,6 @@ interface ActiveSpring {
   vy: number;
   mesh: THREE.Group;
 }
-/** Estado físico guardado de un muelle reciclado (el mesh ya volvió al pool). */
-interface PooledSpring {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-}
 /** Un muelle fantasma: física 2D + el mesh translúcido que dibuja. */
 interface GhostSpring {
   x: number;
@@ -199,16 +193,20 @@ export class BoardRenderer {
   private readonly clearTextPool: THREE.Sprite[] = [];
   /** Pieza activa animada por muelle: un muelle por bloque + sus objetivos. */
   private activeSprings: ActiveSpring[] = [];
-  private activeTargets: Array<{ x: number; y: number }> = [];
-  /** Pool de estados físicos (el mesh vuelve al pool ciego `pullFree`). */
-  private activePool: PooledSpring[] = [];
+  private activeTargets: Vec2[] = [];
+  /** Pool de muelles reciclados (se reutiliza el objeto, no solo el mesh). */
+  private activePool: ActiveSpring[] = [];
+  private readonly activeScratch = createReconcileScratch();
   /** true mientras algún bloque de la pieza aún viaja a su celda. */
   private activeGliding = false;
   /** Fantasma del tetromino: mismos muelles, más rígidos, con su pool. */
   private ghostSprings: GhostSpring[] = [];
-  private ghostTargets: Array<{ x: number; y: number }> = [];
+  private ghostTargets: Vec2[] = [];
   private ghostPool: THREE.Group[] = [];
+  private readonly ghostScratch = createReconcileScratch();
   private ghostGliding = false;
+  /** Búfer reutilizable para las celdas visibles de la pieza/fantasma. */
+  private readonly shownScratch: Vec2[] = [];
   private pullFree: THREE.Group[] = [];
   /** True when shadow-casting geometry changed since the last `update()`. */
   private shadowDirty = true;
@@ -353,29 +351,23 @@ export class BoardRenderer {
     this.particles.burst(new THREE.Vector3(p.x, p.y - 0.2, 0.6), 0x8fc6ef, 4, 1.8, 1.6);
   }
 
-  private rebuildDrill(): void {
-    this.drillIMesh.count = 0;
-    for (const k of this.drillState) {
-      const col = k % COLS;
-      const row = Math.floor(k / COLS);
-      const p = cellToWorld(col, row);
-      scratchMatrix.makeTranslation(p.x, p.y, 0.46);
-      this.drillIMesh.setMatrixAt(this.drillIMesh.count, scratchMatrix);
-      this.drillIMesh.count++;
+  /** Rellena un `InstancedMesh` con las celdas de un `Set` (clave = col + fila·COLS). */
+  private fillInstances(imesh: THREE.InstancedMesh, state: ReadonlySet<number>, z: number): void {
+    imesh.count = 0;
+    for (const k of state) {
+      const p = cellToWorld(k % COLS, Math.floor(k / COLS));
+      scratchMatrix.makeTranslation(p.x, p.y, z);
+      imesh.setMatrixAt(imesh.count, scratchMatrix);
+      imesh.count++;
     }
-    this.drillIMesh.instanceMatrix.needsUpdate = true;
+    imesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private rebuildDrill(): void {
+    this.fillInstances(this.drillIMesh, this.drillState, 0.46);
   }
   private rebuildJunk(): void {
-    this.junkIMesh.count = 0;
-    for (const k of this.junkState) {
-      const col = k % COLS;
-      const row = Math.floor(k / COLS);
-      const p = cellToWorld(col, row);
-      scratchMatrix.makeTranslation(p.x, p.y, 0.46);
-      this.junkIMesh.setMatrixAt(this.junkIMesh.count, scratchMatrix);
-      this.junkIMesh.count++;
-    }
-    this.junkIMesh.instanceMatrix.needsUpdate = true;
+    this.fillInstances(this.junkIMesh, this.junkState, 0.46);
     this.shadowDirty = true;
   }
   private makeJunkBlock(): THREE.Group {
@@ -581,10 +573,18 @@ export class BoardRenderer {
     if (junkChanged) this.rebuildJunk();
   }
 
+  /** Celdas dentro del campo visible: las del buffer de aparición no se dibujan. */
+  private visibleCells(cells: Vec2[]): Vec2[] {
+    const out = this.shownScratch;
+    out.length = 0;
+    for (const c of cells) if (c.y >= 0 && c.y < VISIBLE_ROWS) out.push(c);
+    return out;
+  }
+
   setActive(kind: PieceKind, cells: Vec2[], instant = false, special: string | null = null): void {
     // Solo se dibuja lo que cae dentro del campo visible: las celdas del buffer
     // de aparición (filas ocultas) no deben pintarse sobre el marco de cartón.
-    const shown = cells.filter((c) => c.y >= 0 && c.y < VISIBLE_ROWS);
+    const shown = this.visibleCells(cells);
     // Powerup: es un objeto literal (💣/⚡/🔩), no una pieza. Sin bloques: solo
     // el sprite grande sobre su huella (el fantasma marca donde caera).
     if (special) {
@@ -608,67 +608,34 @@ export class BoardRenderer {
 
   /**
    * Núcleo de la animación fluida: mantiene un muelle por bloque de la pieza,
-   * emparejado con su objetivo por cercanía (`matchByProximity`), con meshes
-   * de un pool ciego al orden. Cada muelle HEREDA su velocidad: una ráfaga
-   * DAS/ARR encadena el movimiento sin pararse en cada celda.
-   * Teletransporte (spawn, hold, pieza nueva: objetivo a >3 celdas) = snap
-   * exacto, sin vuelo; lo cercano desliza con el muelle.
+   * emparejado con su objetivo por cercanía, con meshes de un pool ciego al
+   * orden. Cada muelle HEREDA su velocidad: una ráfaga DAS/ARR encadena el
+   * movimiento sin pararse en cada celda. Teletransporte (spawn, hold, pieza
+   * nueva: objetivo a >3 celdas) = snap exacto, sin vuelo; lo cercano desliza.
+   * La mecánica vive en `springSet.ts` y la comparte con el fantasma.
    */
   private reconcileActive(cells: Vec2[], kind: PieceKind, instant: boolean): void {
-    const targets = cells.map((c) => cellToWorld(c.x, c.y));
-    const fromX = this.activeSprings.map((s) => s.x);
-    const fromY = this.activeSprings.map((s) => s.y);
-    const assign = matchByProximity(fromX, fromY, targets.map((t) => t.x), targets.map((t) => t.y));
-    const owned = this.activeSprings.splice(0, this.activeSprings.length);
-    const claimed = new Set<number>();
-    const next: ActiveSpring[] = [];
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i] ?? { x: 0, y: 0 };
-      // El muelle más cercano al destino, con desempate a favor del greedy:
-      // el deslizamiento encadenado (DAS/ARR) no se frena en cada celda.
-      let best: ActiveSpring | null = null;
-      let bestD = Number.POSITIVE_INFINITY;
-      let bestIdx = -1;
-      for (let o = 0; o < owned.length; o++) {
-        if (claimed.has(o)) continue;
-        const m = owned[o];
-        if (!m) continue;
-        const pref = assign[o] === i ? -0.0001 : 0;
-        const dx = m.x - t.x;
-        const dy = m.y - t.y;
-        const d = dx * dx + dy * dy + pref;
-        if (d < bestD) { bestD = d; best = m; bestIdx = o; }
-      }
-      const s: ActiveSpring = best ?? this.takeActiveSpring(t.x, t.y);
-      if (bestIdx >= 0) claimed.add(bestIdx);
-      this.colorize(s.mesh, kind, true);
-      if (!s.mesh.visible) s.mesh.visible = true;
-      if (instant) {
-        s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0;
-      } else {
-        const dx = s.x - t.x; const dy = s.y - t.y;
-        if (dx * dx + dy * dy > TELEPORT_DIST_SQ) {
-          // Teletransporte: la pieza nueva aparece en su celda, no vuela.
-          s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0;
-        }
-      }
-      s.mesh.position.set(s.x, s.y, 0.15);
-      if (!this.activeGroup.children.includes(s.mesh)) this.activeGroup.add(s.mesh);
-      this.activeTargets[i] = t;
-      next.push(s);
-    }
-    // Sobrantes al pool (apagados pero con su velocidad guardada).
-    for (let o = 0; o < owned.length; o++) {
-      if (claimed.has(o)) continue;
-      const m = owned[o];
-      if (m) this.recycleActiveSpring(m);
-    }
-    this.activeSprings.push(...next);
-    this.activeTargets.length = next.length;
+    const targets = this.activeTargets;
+    targets.length = 0;
+    for (const c of cells) targets.push(cellToWorld(c.x, c.y));
+    this.activeSprings = reconcileSprings(this.activeSprings, targets, {
+      teleportDistSq: TELEPORT_DIST_SQ,
+      instant,
+      take: (x, y) => this.takeActiveSpring(x, y),
+      adopt: (s) => {
+        this.colorize(s.mesh, kind, true);
+        if (!s.mesh.visible) s.mesh.visible = true;
+      },
+      place: (s) => {
+        s.mesh.position.set(s.x, s.y, 0.15);
+        if (!this.activeGroup.children.includes(s.mesh)) this.activeGroup.add(s.mesh);
+      },
+      recycle: (s) => this.recycleActiveSpring(s),
+    }, this.activeScratch);
   }
 
   /** Recicla todos los muelles activos (llamar tras un lock para evitar que
-   *  matchByProximity empareje muelles de la pieza bloqueada con la nueva pieza). */
+   *  el emparejamiento junte muelles de la pieza bloqueada con la nueva pieza). */
   resetActiveSprings(): void {
     for (const s of this.activeSprings) {
       this.recycleActiveSpring(s);
@@ -677,22 +644,24 @@ export class BoardRenderer {
     this.activeTargets.length = 0;
     this.activeGliding = false;
   }
-  /** Saca un muelle del pool (o lo crea) ya situado en su objetivo. */
+  /** Saca un muelle del pool (reutilizando el objeto) o lo crea, ya situado. */
   private takeActiveSpring(x: number, y: number): ActiveSpring {
-    const s = this.activePool.pop();
     const mesh = this.makeBlock('I', true);
+    const pooled = this.activePool.pop();
+    const s: ActiveSpring = pooled ?? { x, y, vx: 0, vy: 0, mesh };
+    s.mesh = mesh;
+    s.x = x; s.y = y; s.vx = 0; s.vy = 0;
     this.activeGroup.add(mesh);
     mesh.position.set(x, y, 0.15);
-    if (s) return { x, y, vx: 0, vy: 0, mesh };
-    return { x, y, vx: 0, vy: 0, mesh };
+    return s;
   }
 
-  /** Devuelve un muelle al pool: apaga el mesh pero conserva su velocidad. */
+  /** Devuelve un muelle al pool: el mesh vuelve a `pullFree` y el objeto se reutiliza. */
   private recycleActiveSpring(s: ActiveSpring): void {
     this.activeGroup.remove(s.mesh);
     this.pullFree.push(s.mesh);
     s.mesh.visible = false;
-    this.activePool.push({ x: s.x, y: s.y, vx: s.vx, vy: s.vy });
+    this.activePool.push(s);
   }
   /** El objeto literal del powerup: sprite grande centrado en su huella. */
   private updateSpecialIcon(special: string | null, cells: Vec2[]): void {
@@ -794,7 +763,7 @@ export class BoardRenderer {
     }
     // Powerup: su guía es el icono translúcido sobre la huella, NO las cajas del
     // tetromino — así el fantasma corresponde al objeto que realmente cae.
-    const shown = cells.filter((c) => c.y >= 0 && c.y < VISIBLE_ROWS);
+    const shown = this.visibleCells(cells);
     if (special) {
       for (const s of this.ghostSprings) this.recycleGhostSpring(s);
       this.ghostSprings.length = 0;
@@ -805,49 +774,21 @@ export class BoardRenderer {
     }
     this.updateGhostSpecial(null, shown);
     // El fantasma también desliza: mismos muelles que la pieza (más rígidos),
-    // emparejados por cercanía para que no se crucen al rotar.
-    const targets = shown.map((c) => cellToWorld(c.x, c.y));
-    const fromX = this.ghostSprings.map((s) => s.x);
-    const fromY = this.ghostSprings.map((s) => s.y);
-    const assign = matchByProximity(fromX, fromY, targets.map((t) => t.x), targets.map((t) => t.y));
-    const owned = this.ghostSprings.splice(0, this.ghostSprings.length);
-    const claimed = new Set<number>();
-    const next: GhostSpring[] = [];
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i] ?? { x: 0, y: 0 };
-      let best: GhostSpring | null = null;
-      let bestD = Number.POSITIVE_INFINITY;
-      let bestIdx = -1;
-      for (let o = 0; o < owned.length; o++) {
-        if (claimed.has(o)) continue;
-        const m = owned[o];
-        if (!m) continue;
-        const pref = assign[o] === i ? -0.0001 : 0;
-        const dx = m.x - t.x;
-        const dy = m.y - t.y;
-        const d = dx * dx + dy * dy + pref;
-        if (d < bestD) { bestD = d; best = m; bestIdx = o; }
-      }
-      const s: GhostSpring = best ?? this.takeGhostSpring(t.x, t.y);
-      if (bestIdx >= 0) claimed.add(bestIdx);
-      if (!s.mesh.visible) s.mesh.visible = true;
-      const dx = s.x - t.x; const dy = s.y - t.y;
-      if (dx * dx + dy * dy > TELEPORT_DIST_SQ) {
-        s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0;
-      }
-      s.mesh.position.set(s.x, s.y, -0.05);
-      if (!this.ghostGroup.children.includes(s.mesh)) this.ghostGroup.add(s.mesh);
-      this.ghostTargets[i] = t;
-      next.push(s);
-    }
-    for (let o = 0; o < owned.length; o++) {
-      if (claimed.has(o)) continue;
-      const m = owned[o];
-      if (m) this.recycleGhostSpring(m);
-    }
-    this.ghostSprings.push(...next);
-    this.ghostTargets.length = next.length;
-    this.ghostGliding = next.length > 0;
+    // con la MISMA mecánica de recolocación (`springSet.ts`).
+    const targets = this.ghostTargets;
+    targets.length = 0;
+    for (const c of shown) targets.push(cellToWorld(c.x, c.y));
+    this.ghostSprings = reconcileSprings(this.ghostSprings, targets, {
+      teleportDistSq: TELEPORT_DIST_SQ,
+      take: (x, y) => this.takeGhostSpring(x, y),
+      adopt: (s) => { if (!s.mesh.visible) s.mesh.visible = true; },
+      place: (s) => {
+        s.mesh.position.set(s.x, s.y, -0.05);
+        if (!this.ghostGroup.children.includes(s.mesh)) this.ghostGroup.add(s.mesh);
+      },
+      recycle: (s) => this.recycleGhostSpring(s),
+    }, this.ghostScratch);
+    this.ghostGliding = this.ghostSprings.length > 0;
   }
 
   /** Saca un muelle fantasma del pool (o lo crea) ya situado en su objetivo. */

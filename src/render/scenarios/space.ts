@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SceneParts } from '../scene.js';
 import type { Scenario, ScenarioLook, ScenarioResources } from './scenario.js';
+import { createSceneryScenario } from './scenario.js';
 import { scenarioRegistry } from './scenarioRegistry.js';
-import { disposeResources } from './scenario.js';
 import { SCENARIO_META } from './scenarioCatalog.js';
 
 const SKY: [number, number, number, number] = [0x05050a, 0x1a1a40, 0x2a1f5e, 0x453a80];
@@ -26,17 +26,14 @@ function makePlanet(radius: number, z: number, baseY: number, color: number): TH
   return mesh;
 }
 
-export const space: Scenario = {
-  ...SCENARIO_META.space,
+export const space: Scenario = createSceneryScenario({
+  meta: SCENARIO_META.space,
   look: LOOK,
 
-  build(parts: SceneParts): void {
-    const res: ScenarioResources = { meshes: [], lights: [], materials: [], geometries: [], textures: [], points: [] };
-
-    // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
-    // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
-    // el tablero ni las piezas. Aquí solo se construye la escenografía.
-
+  // Cielo, luces, niebla y suelo los aplica ScenarioManager con el look ya
+  // graduado (ver render/sceneLighting.ts): así el fondo cambia sin apagar
+  // el tablero ni las piezas. Aquí solo se construye la escenografía.
+  build(parts: SceneParts, res: ScenarioResources): void {
     // Planetas (van al grupo de escenografía del escenario).
     const specs: Array<[number, number, number, number, number]> = [
       [-28, 4, -40, -10, 0x4a4a8a], [-10, 3, -34, -11, 0x6a4a8a],
@@ -51,21 +48,7 @@ export const space: Scenario = {
       res.geometries.push(p.geometry as THREE.BufferGeometry);
       res.materials.push(p.material as THREE.Material);
     }
-
-    (space as any)._res = res;
   },
-
-  update(): void {
-    // Estático; las estrellas del fondo son el campo de estrellas del weather.
-  },
-
-  release(): void {
-    const res = (space as any)._res as ScenarioResources | undefined;
-    if (res) {
-      disposeResources(res);
-      (space as any)._res = undefined;
-    }
-  },
-};
+});
 
 scenarioRegistry.register(space);
