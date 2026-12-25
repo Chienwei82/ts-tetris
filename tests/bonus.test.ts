@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TetrisEngine } from '../src/game/engine.js';
+import type { GameEvent } from '../src/game/types.js';
 import {
   CLEAR_TYPE_BONUS,
   CLEAR_TYPE_LABEL,
@@ -141,7 +142,7 @@ describe('puntuación por tipo de clear', () => {
 
 describe('eventos emitidos incluyen clearType y comboCount', () => {
   it('evento clear tiene clearType y comboCount', () => {
-    const events: any[] = [];
+    const events: GameEvent[] = [];
     const e = new TetrisEngine({
       rng: seqRng(),
       onEvent: (ev) => events.push(ev),
@@ -152,7 +153,7 @@ describe('eventos emitidos incluyen clearType y comboCount', () => {
     e.active = { kind: 'I', rotation: 0, x: 4, y: 8 };
     e.hardDrop();
     const clearEvent = events.find((ev) => ev.type === 'clear');
-    expect(clearEvent).toBeDefined();
+    if (clearEvent?.type !== 'clear') throw new Error('no se emitió el evento clear');
     expect(clearEvent.clearType).toBe('double');
     expect(clearEvent.lines).toBe(2);
     // Primer clear: combo = 0 (aún sin racha)
@@ -161,7 +162,7 @@ describe('eventos emitidos incluyen clearType y comboCount', () => {
     expect(clearEvent.scoreGained).toBe(350);
   });
   it('evento combo tiene comboCount y comboBonus', () => {
-    const events: any[] = [];
+    const events: GameEvent[] = [];
     const e = new TetrisEngine({
       rng: seqRng(),
       onEvent: (ev) => events.push(ev),
@@ -176,6 +177,7 @@ describe('eventos emitidos incluyen clearType y comboCount', () => {
     const comboEvents = events.filter((ev) => ev.type === 'combo');
     expect(comboEvents.length).toBeGreaterThan(0);
     const lastCombo = comboEvents[comboEvents.length - 1];
+    if (lastCombo?.type !== 'combo') throw new Error('no se emitió el evento combo');
     // Segundo clear: combo = 1 (primera racha real)
     expect(lastCombo.comboCount).toBe(1);
     expect(lastCombo.comboBonus).toBe(comboBonusFor(1, 1));

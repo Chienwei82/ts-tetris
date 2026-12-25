@@ -41,7 +41,7 @@ aparece un aviso de clasificación no disponible (el botón nunca se oculta) y e
 envío de puntaje se puede reintentar.
 
 ```bash
-npm test         # tests de lógica (vitest 5, 344 tests)
+npm test         # tests de lógica (vitest 5, 378 tests)
 npm run build    # type-check (tsc 7 nativo) + type-check del API + bundle Rolldown/Oxc
 npm run preview  # sirve dist/ (también en LAN: http://<tu-IP>:4173)
 npm run curate   # (opcional) regenera las semillas curadas de la música
@@ -327,8 +327,13 @@ src/
   tools/     fuera del bundle: curate-seeds.ts (npm run curate) puntúa semillas;
              screenshots.mjs (npm run shots) genera las capturas del README;
              touch-layout-check.mjs valida la ergonomía del layout táctil (node)
-  app.ts      GameApp: estado, bucle de render (con render condicional por frame sucio),
-              tormentas del Caos, música, efectos y entrada unificada
+  app.ts      GameApp: composition root (estado, bucle de render con render condicional
+              por frame sucio, música, efectos y entrada unificada)
+  app/        Controladores extraídos de GameApp:
+    gameFeedback.ts   eventos del motor → sonido, partículas, HUD y avisos
+    stormPresenter.ts puesta en escena de las tormentas del Caos
+    scoreSubmit.ts    formulario de envío del puntaje al terminar
+    dom.ts            acceso por id con error claro si falta un elemento
   main.ts     Punto de entrada delgado: solo importa y arranca GameApp
 ```
 
@@ -338,6 +343,9 @@ La lógica (`src/game`) no importa three.js ni el DOM: se prueba sin navegador.
 
 - **Stack**: Vite 8 con **Rolldown + Oxc** (ya sin esbuild/Rollup), **TypeScript 7** nativo (tsc en Go,
   ~10× más rápido que el compilador JS), three.js **r186** y Vitest **5**. Target ES2023.
+- **CI con guardas**: `.github/workflows/ci.yml` ejecuta en cada push a `main` y en cada PR
+  los tests, el build (que incluye ambos type-check) y dos guardas —sin `any` en `src`/`api`/`server`
+  y sin `console` en `src`—.
 - **TS estricto y borrable**: `strict` + `noUncheckedIndexedAccess` + `noUnusedLocals/Parameters`,
   `verbatimModuleSyntax` y `erasableSyntaxOnly` (sin enums ni *parameter properties*): el código
   también es válido para el *type stripping* nativo de Node. Tipado sin `any`.
@@ -351,8 +359,8 @@ La lógica (`src/game`) no importa three.js ni el DOM: se prueba sin navegador.
   pieza cacheados; los meshes se reciclan para no generar basura por frame. Los
   textos de bonificación usan texturas inmutables acotadas y un material exclusivo
   por sprite, liberado al terminar.
-- **Eventos del motor → efectos**: el engine emite `lock/clear/levelup/harddrop…` y `app.ts`
-  los traduce a partículas, destellos, vibración y sonido. `FeedbackDirector` (puro)
+- **Eventos del motor → efectos**: el engine emite `lock/clear/levelup/harddrop…` y
+  `app/gameFeedback.ts` los traduce a partículas, destellos, vibración y sonido. `FeedbackDirector` (puro)
   asigna prioridades a los avisos, limita el trauma acumulado de cámara y descarta
   fogonazos encadenados; un clear y su combo comparten un único anuncio.
 - **Progresión híbrida y testeable**: `LINES_PER_LEVEL`/`SECONDS_PER_LEVEL`/`MAX_LEVEL`

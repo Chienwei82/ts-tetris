@@ -77,7 +77,7 @@ export interface SceneryScenarioSpec {
  * Fábrica de escenarios con escenografía. Gestiona el ciclo de vida
  * build → release (incluida la liberación de GPU) en un cierre: los módulos de
  * escenario solo aportan datos y construcción, sin estado escondido en el
- * objeto ni `as any` para colgarlo.
+ * objeto ni casts a `any` para colgarlo.
  */
 export function createSceneryScenario(spec: SceneryScenarioSpec): Scenario {
   let resources: ScenarioResources | null = null;

@@ -133,6 +133,20 @@ describe('almacén Redis de la clasificación', () => {
     expect((await store.best('p1', board()))?.entry.score).toBe(500);
   });
 
+  it('dos envios del mismo jugador conservan la mejor marca aunque lleguen a la vez', async () => {
+    const redis = new FakeRedis();
+    const store = new RedisLeaderboardStore(redis);
+    const [a, b] = await Promise.all([
+      store.save(makeEntry({ id: 'a', score: 300 }), 200),
+      store.save(makeEntry({ id: 'b', score: 900 }), 200),
+    ]);
+    // El script es atomico: cada llamada ve la marca escrita por la otra.
+    const best = await store.best('p1', board());
+    expect(best?.entry.score).toBe(900);
+    expect(Number(redis.zsets.get('tetris:lb:v2:classic:pc')?.size)).toBe(2);
+    expect(a.improved !== undefined && b.improved !== undefined).toBe(true);
+  });
+
   it('guarda la partida en una sola ida y vuelta (script atómico)', async () => {
     const redis = new FakeRedis();
     const store = new RedisLeaderboardStore(redis);
