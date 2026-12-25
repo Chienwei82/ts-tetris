@@ -18,6 +18,7 @@ import {
   layersForGenre, layersSmoothForGenre, maskDensityForGenre, songProfileFor, tempoForGenre, textureOf,
 } from './genrePatterns.js';
 import { mulberry32 } from './musicRng.js';
+import { sharedAudioContext } from './audioContext.js';
 
 /* Envolventes de las voces de percusión/ataque (segundos / Hz). */
 const KICK_START_HZ = 120;
@@ -60,9 +61,10 @@ export class MusicEngine {
   private _running = false;
 
   constructor() {
-    const AC = window.AudioContext ??
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AC();
+    // Un solo AudioContext para toda la app (SFX + música): ver `audioContext.ts`.
+    const ctx = sharedAudioContext();
+    if (!ctx) throw new Error('AudioContext no disponible');
+    this.ctx = ctx;
     /* Salida: master gain (volumen moderado) + compresor como limitador. */
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.0001;
@@ -213,7 +215,9 @@ export class MusicEngine {
       try { n.disconnect(); } catch { /* ignore */ }
     }
     this.brightness.length = 0;
-    void this.ctx.close().catch(() => { /* ignore */ });
+    // El contexto es compartido con los efectos: aquí solo se desconectan los
+    // nodos de ESTE motor. Cerrarlo dejaría mudo el juego (y en Safari/iOS
+    // volver a crear contextos provoca cortes).
   }
 
   /* ---------------- scheduler (reloj de control + lookahead) ---------------- */

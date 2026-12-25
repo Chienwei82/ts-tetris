@@ -8,7 +8,9 @@
     <meta name="description" content="Tetris 3D jugable en el navegador — TypeScript + three.js, estilo papercraft" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet" />
+    <!-- Fuente no bloqueante: se carga en segundo plano y el HUD usa el fallback del sistema mientras tanto -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet" /></noscript>
   </head>
   <body>
     <canvas id="scene"></canvas>
@@ -131,6 +133,19 @@
               <span>♿ Motivos por pieza</span>
             </label>
             <p class="option-hint">Los motivos añaden un trazo distinto a cada pieza (líneas, lunares, chevrones) para distinguirlas sin depender del color. Se aplican también al preview y a la reserva.</p>
+            <label class="check-row" for="high-contrast">
+              <input type="checkbox" id="high-contrast" />
+              <span>🔲 Alto contraste</span>
+            </label>
+            <p class="option-hint">Refuerza el texto y los bordes del HUD, y vuelve opaca la hoja del tablero para leer mejor piezas y huecos.</p>
+            <div class="quality-row">
+              <label for="ui-scale">Tamaño de la interfaz</label>
+              <select id="ui-scale">
+                <option value="100">Normal (100 %)</option>
+                <option value="110">Grande (110 %)</option>
+                <option value="125">Muy grande (125 %)</option>
+              </select>
+            </div>
             <div class="quality-row">
               <label for="das-preset">Respuesta DAS/ARR</label>
               <select id="das-preset">

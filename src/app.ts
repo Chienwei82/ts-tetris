@@ -45,7 +45,8 @@ import { HUD } from './ui/hud.js';
 import { trapFocus } from './ui/focusTrap.js';
 import type { FocusTrap } from './ui/focusTrap.js';
 import { drawHold, drawNext, drawPieceIcon } from './ui/preview.js';
-import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming } from './ui/settings.js';
+import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, loadHighContrast, loadUiScale, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming, saveHighContrast, saveUiScale } from './ui/settings.js';
+import type { UiScale } from './ui/settings.js';
 import { FeedbackDirector } from './ui/feedbackDirector.js';
 import type { FeedbackPriority } from './ui/feedbackDirector.js';
 import { runSummary, runSummaryHtml } from './ui/runSummary.js';
@@ -62,13 +63,17 @@ import { ensurePlayerId, randomUuid } from './leaderboard/player.js';
 import { initAnalytics } from './analytics.js';
 import { byId } from './app/dom.js';
 import { GameFeedback } from './app/gameFeedback.js';
+import { GameLoop } from './app/gameLoop.js';
+import { RunController } from './app/runController.js';
 import { ScoreSubmitForm } from './app/scoreSubmit.js';
 import type { RunSnapshot } from './app/scoreSubmit.js';
 import { StormPresenter } from './app/stormPresenter.js';
+import { AdaptiveQuality } from './render/fx/adaptiveQuality.js';
+import { lockBackground } from './ui/modalLock.js';
+import { RESTART_CONFIRM_WINDOW_MS, restartDecision } from './ui/restartGuard.js';
 
 const HUD_REFRESH_SECONDS = 0.08;
 const MUSIC_INTENSITY_INTERVAL = 0.1;
-const MAX_DELTA_SECONDS = 0.1;
 
 function fmtClock(seconds: number): string {
   const t = Math.max(0, Math.floor(seconds));
@@ -107,6 +112,9 @@ export class GameApp {
   private readonly btnMusic = byId<HTMLButtonElement>('btn-music');
   private readonly btnMusicLabel = this.btnMusic.querySelector('.bb-label');
   private readonly helpOverlay = byId<HTMLDivElement>('help-overlay');
+  private readonly helpCloseBtn = byId<HTMLButtonElement>('btn-help-close');
+  private readonly controlsDetails = document.getElementById('controls-details');
+  private readonly modeRadios = document.querySelectorAll<HTMLInputElement>('input[name="game-mode"]');
   private readonly levelRange = byId<HTMLInputElement>('level-range');
   private readonly levelRangeOut = byId<HTMLOutputElement>('level-range-out');
   private readonly feedback = new FeedbackDirector();
@@ -126,6 +134,21 @@ export class GameApp {
   private helpOpen = false;
   private helpAutoPaused = false;
   private helpTrap: FocusTrap | null = null;
+  /** Libera el `inert` del fondo cuando se cierran los diálogos modales. */
+  private helpLock: (() => void) | null = null;
+  private modeLock: (() => void) | null = null;
+  private scoreboardLock: (() => void) | null = null;
+
+  /** Alto contraste (hoja del tablero opaca + HUD reforzado) y escala de HUD. */
+  private highContrast = false;
+  private uiScale: UiScale = 100;
+
+  /** Identidad y cronómetro de la partida (`RunController`, lógica pura). */
+  private readonly run = new RunController();
+  /** Bucle rAF (reloj, entrada por frame, tope de FPS con acumulador). */
+  private readonly loop: GameLoop;
+  /** Calidad adaptativa de efectos (p95 de frame; nunca supera la elegida). */
+  private readonly adaptive: AdaptiveQuality;
 
   private engine: TetrisEngine;
   private lastGridV = -1;
@@ -134,8 +157,6 @@ export class GameApp {
   private hudAcc = 0;
   private musicAcc = 0;
   private needsRender = true;
-  /** Tiempo real acumulado para la simulación entre frames procesados. */
-  private simAcc = 0;
 
   private readonly timer: THREE.Timer;
   private readonly frameLimiter: FrameLimiter;
@@ -161,12 +182,8 @@ export class GameApp {
   private pickedMode: GameMode = 'classic';
   private lastDebrisSoundAt = 0;
 
-  private runId = '';
-  private runStartLevel = 1;
-  private runPlayedMs = 0;
-  /** Tablero de ranking de la partida (PC o Móvil), fijado al empezar. */
-  private runPlatform: GamePlatform = 'pc';
-  private lastFrameAt = 0;
+  /** Hasta cuándo sigue armada la confirmación de reinicio con R (B5). */
+  private restartArmedUntil = 0;
 
   /** Cola de entrada: una pulsación rechazada justo antes del lock se aplica a la pieza nueva. */
   private readonly bufferedInput = new BufferedInput();
@@ -222,6 +239,8 @@ export class GameApp {
     const fallbackQuality: FxQuality = this.device.kind === 'desktop' ? 'high' : this.device.kind === 'tablet' ? 'medium' : 'low';
     this.fxQuality = loadFxQuality(fallbackQuality);
     this.debris = new DebrisSystem(scene, { quality: this.fxQuality });
+    // Calidad adaptativa (C3): solo puede bajar desde la elegida, con histéresis.
+    this.adaptive = new AdaptiveQuality({ max: this.fxQuality });
 
     this.chaosLightningOn = loadChaosLightning();
     this.chaosHailOn = loadChaosHail();
@@ -309,7 +328,7 @@ export class GameApp {
       onHardDrop: () => { this.engine.hardDrop(); },
       onHold: () => { this.pressInput({ type: 'hold' }); this.refreshPreviews(); },
       onPause: () => { if (this.helpOpen) this.toggleHelp(); else this.togglePause(); },
-      onRestart: () => { if (!this.helpOpen) this.startGame(); },
+      onRestart: () => { if (!this.helpOpen) this.tryRestart(); },
       onToggleEffects: () => { this.applyEffects(!this.effectsOn); },
       onToggleMusic: () => { this.applyMusic(!this.musicOn); },
       onConfirm: () => {
@@ -339,7 +358,12 @@ export class GameApp {
         this.input.setMode(mode);
         document.body.classList.toggle('touch', mode === 'touch');
       },
-      onOpenChange: (open) => { this.input.setEnabled(!open); }
+      onOpenChange: (open) => {
+        this.input.setEnabled(!open);
+        // Diálogo modal: el fondo queda `inert` (lectores de pantalla y Tab) (C2).
+        if (open) this.modeLock = lockBackground(byId<HTMLDivElement>('mode-overlay'));
+        else { this.modeLock?.(); this.modeLock = null; }
+      }
     });
     this.modeSelect.resolve();
 
@@ -354,7 +378,13 @@ export class GameApp {
       playerId: this.playerId,
       onOpenChange: (open) => {
         this.input.setEnabled(!open);
-        if (open) this.input.releaseAll();
+        if (open) {
+          this.input.releaseAll();
+          this.scoreboardLock = lockBackground(byId<HTMLDivElement>('scoreboard-overlay'));
+        } else {
+          this.scoreboardLock?.();
+          this.scoreboardLock = null;
+        }
       },
       onAvailabilityChange: (available, message) => this.applyLeaderboardAvailability(available, message)
     });
@@ -372,6 +402,8 @@ export class GameApp {
     this.applyEffects(loadEffectsEnabled(), true, false);
     this.applyMusic(loadMusicEnabled(), false);
     this.applyGenre(this.musicGenre, false);
+    this.applyContrast(loadHighContrast(), false);
+    this.applyUiScale(loadUiScale(), false);
 
     this.showStart();
     this.toggleHelp();
@@ -389,6 +421,8 @@ export class GameApp {
     const clearFlashCheck = byId<HTMLInputElement>('clear-flash');
     const piecePatternsCheck = byId<HTMLInputElement>('piece-patterns');
     const fxQualitySelect = byId<HTMLSelectElement>('fx-quality');
+    const highContrastCheck = byId<HTMLInputElement>('high-contrast');
+    const uiScaleSelect = byId<HTMLSelectElement>('ui-scale');
 
     chaosLightningCheck.checked = this.chaosLightningOn;
     chaosHailCheck.checked = this.chaosHailOn;
@@ -396,6 +430,8 @@ export class GameApp {
     clearFlashCheck.checked = this.flashOn;
     piecePatternsCheck.checked = this.patternsOn;
     fxQualitySelect.value = this.fxQuality;
+    highContrastCheck.checked = this.highContrast;
+    uiScaleSelect.value = String(this.uiScale);
 
     chaosLightningCheck.addEventListener('change', () => {
       this.chaosLightningOn = chaosLightningCheck.checked;
@@ -432,7 +468,17 @@ export class GameApp {
       if (!isFxQuality(value)) return;
       this.fxQuality = value;
       saveFxQuality(value);
+      // La elección manual es el nuevo techo de la calidad adaptativa (C3).
+      this.adaptive.setCeiling(value);
       this.debris.setQuality(value);
+    });
+    highContrastCheck.addEventListener('change', () => {
+      this.applyContrast(highContrastCheck.checked);
+    });
+    uiScaleSelect.addEventListener('change', () => {
+      const scale = Number(uiScaleSelect.value);
+      const value: UiScale = scale === 110 || scale === 125 ? scale : 100;
+      this.applyUiScale(value);
     });
     for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="game-mode"]')) {
       radio.addEventListener('change', () => {
@@ -443,7 +489,29 @@ export class GameApp {
 
     this.drawHelpIcons();
 
-    requestAnimationFrame(this.animate);
+    this.loop = new GameLoop({
+      timer: this.timer,
+      limiter: this.frameLimiter,
+      isHidden: () => document.hidden,
+      onInput: (dt) => this.input.update(dt),
+      onStep: (rawDt, now) => this.step(rawDt, now),
+    });
+    this.loop.start();
+  }
+
+  /** Alto contraste (C1): HUD reforzado y hoja del tablero opaca. */
+  private applyContrast(on: boolean, persist = true): void {
+    this.highContrast = on;
+    document.body.dataset.contrast = on ? 'high' : '';
+    this.refreshBackdrop();
+    if (persist) saveHighContrast(on);
+  }
+
+  /** Escala de la interfaz (C1): ajusta la variable CSS `--ui-scale`. */
+  private applyUiScale(scale: UiScale, persist = true): void {
+    this.uiScale = scale;
+    document.documentElement.style.setProperty('--ui-scale', String(scale / 100));
+    if (persist) saveUiScale(scale);
   }
 
   /** Iconos de pieza de la ayuda; respetan el ajuste de motivos por pieza. */
@@ -483,7 +551,7 @@ export class GameApp {
       const inRun = this.engine.phase === 'gameover';
       this.scoreboard.openAt(
         inRun ? this.engine.mode : this.currentMode(),
-        inRun ? this.runPlatform : this.currentPlatform()
+        inRun ? this.run.platform : this.currentPlatform()
       );
     };
 
@@ -570,8 +638,9 @@ export class GameApp {
       this.music.setHidden(document.hidden);
       // Al volver de una pestaña oculta no debe contarse ese hueco como juego.
       if (document.hidden) {
-        this.lastFrameAt = 0;
+        this.run.noteHidden();
         this.bufferedInput.clear();
+        this.loop.resetAccumulator();
       }
     });
   }
@@ -725,7 +794,8 @@ export class GameApp {
    * que las piezas y los huecos sigan leyéndose.
    */
   private refreshBackdrop(): void {
-    this.board.setBackdropOpacity(panelOpacityFor(this.activeStageId(), this.effectsOn));
+    // Con alto contraste la hoja es opaca: las piezas y los huecos se leen mejor.
+    this.board.setBackdropOpacity(this.highContrast ? 1 : panelOpacityFor(this.activeStageId(), this.effectsOn));
     this.needsRender = true;
   }
 
@@ -736,8 +806,7 @@ export class GameApp {
 
   private syncModePicker(): void {
     this.pickedMode = this.gameMode;
-    const radios = document.querySelectorAll<HTMLInputElement>('input[name="game-mode"]');
-    radios.forEach((r) => { r.checked = (r.value === this.gameMode); });
+    this.modeRadios.forEach((r) => { r.checked = (r.value === this.gameMode); });
   }
 
   private mutatorPool(): MutatorId[] {
@@ -777,14 +846,14 @@ export class GameApp {
     this.gameMode = this.engine.mode;
     this.syncModePicker();
     const mode = this.engine.mode;
-    const platform = this.runPlatform;
+    const platform = this.run.platform;
     // Comparar con el récord local ANTES de guardar la partida actual.
     const previousBest = loadLocalBest(mode, platform);
     const summary = runSummary({
       score: this.engine.score,
       level: this.engine.level,
       lines: this.engine.lines,
-      durationMs: this.runPlayedMs,
+      durationMs: this.run.playedMs,
       stats: this.engine.stats,
       best: previousBest
     });
@@ -792,7 +861,7 @@ export class GameApp {
       score: this.engine.score,
       lines: this.engine.lines,
       level: this.engine.level,
-      durationMs: this.runPlayedMs
+      durationMs: this.run.playedMs
     });
     this.hud.showOverlay(
       'FIN DEL JUEGO',
@@ -807,37 +876,29 @@ export class GameApp {
 
   /** Instantánea de la partida para el formulario de envío del puntaje. */
   private runSnapshot(): RunSnapshot {
-    const snapshot: RunSnapshot = {
-      runId: this.runId,
+    return this.run.snapshot({
       mode: this.engine.mode,
-      platform: this.runPlatform,
       score: this.engine.score,
       level: this.engine.level,
       lines: this.engine.lines,
-      startLevel: this.runStartLevel,
-      durationMs: this.runPlayedMs,
-    };
-    if (this.engine.seed !== undefined) snapshot.seed = this.engine.seed;
-    return snapshot;
+      seed: this.engine.seed,
+    });
   }
 
   private startGame(): void {
     this.overlayView = 'none';
     this.leaderboardStatus.hide();
     this.gameMode = this.currentMode();
-    // La plataforma del tablero se fija al empezar: cambiar de controles a
-    // mitad de partida no mueve la marca de tablero.
-    this.runPlatform = this.currentPlatform();
     this.chaosSeed = randomSeed();
     this.lastSpecialV = -1;
     this.hud.setModeChip(this.gameMode === 'chaos' ? 'Caos' : 'Tradicional');
     this.hud.setChaosStatus('');
     const lv = this.startLevel();
-    this.runId = randomUuid();
-    this.runStartLevel = lv;
-    this.runPlayedMs = 0;
-    this.lastFrameAt = 0;
-    this.simAcc = 0;
+    // La plataforma del tablero se fija al empezar: cambiar de controles a
+    // mitad de partida no mueve la marca de tablero.
+    this.run.begin(randomUuid(), lv, this.currentPlatform());
+    this.restartArmedUntil = 0;
+    this.loop.resetAccumulator();
     this.bufferedInput.clear();
     this.scoreSubmit.hide();
     this.feedback.reset();
@@ -866,8 +927,7 @@ export class GameApp {
     this.hud.hideOverlay();
     // Durante la partida el panel de controles se pliega: el tablero manda.
     // La lista sigue a un clic en el resumen y se conserva al pausar/terminar.
-    const controls = document.getElementById('controls-details');
-    if (controls instanceof HTMLDetailsElement) controls.open = false;
+    if (this.controlsDetails instanceof HTMLDetailsElement) this.controlsDetails.open = false;
     this.hud.setStats(0, lv, 0);
     this.hud.setCombo(0);
     this.hud.setDanger('safe');
@@ -898,6 +958,29 @@ export class GameApp {
     this.syncMusicPause();
   }
 
+  /**
+   * Reinicio con R (B5): si la partida en curso lleva rato y tiene puntos, el
+   * primer R avisa y el segundo (en 2,5 s) reinicia. Así no se pierde una
+   * partida larga por un toque accidental.
+   */
+  private tryRestart(): void {
+    const now = performance.now();
+    const decision = restartDecision({
+      phase: this.engine.phase,
+      playedMs: this.run.playedMs,
+      score: this.engine.score,
+      now,
+      armedUntil: this.restartArmedUntil,
+    });
+    if (decision === 'arm') {
+      this.restartArmedUntil = now + RESTART_CONFIRM_WINDOW_MS;
+      this.announce('critical', '⚠️ Pulsa R otra vez para reiniciar', RESTART_CONFIRM_WINDOW_MS);
+      return;
+    }
+    this.restartArmedUntil = 0;
+    this.startGame();
+  }
+
   private toggleHelp(): void {
     if (!this.helpOpen) {
       this.helpOpen = true;
@@ -909,12 +992,16 @@ export class GameApp {
       overlay.classList.remove('hidden-overlay');
       // Foco dentro del diálogo: Tab no se escapa a la UI de detrás y al cerrar
       // se devuelve el foco a quien abrió la ayuda.
-      this.helpTrap = trapFocus(overlay, byId<HTMLButtonElement>('btn-help-close'));
+      this.helpTrap = trapFocus(overlay, this.helpCloseBtn);
+      // El resto de la página queda `inert` (lectores de pantalla y Tab) (C2).
+      this.helpLock = lockBackground(overlay);
     } else {
       this.helpOpen = false;
       this.helpOverlay.classList.add('hidden-overlay');
       this.helpTrap?.release();
       this.helpTrap = null;
+      this.helpLock?.();
+      this.helpLock = null;
       if (this.helpAutoPaused && this.engine.phase === 'paused') this.engine.resume();
       this.helpAutoPaused = false;
     }
@@ -971,28 +1058,13 @@ export class GameApp {
     this.debris.clearImpacts();
   }
 
-  private animate = (now: number): void => {
-    requestAnimationFrame(this.animate);
-    this.timer.update(now);
-    const frameDt = Math.min(this.timer.getDelta(), MAX_DELTA_SECONDS);
-    if (document.hidden) {
-      // La pestaña oculta no acumula deuda de simulación al volver.
-      this.simAcc = 0;
-      return;
-    }
-    // La entrada se actualiza en CADA rAF aunque el frame no se simule: el DAS
-    // y la repetición mantenida no deben cuantizarse al tope de FPS.
-    this.input.update(frameDt);
-    this.simAcc = Math.min(this.simAcc + frameDt, MAX_DELTA_SECONDS);
-    if (!this.frameLimiter.shouldProcess(now)) return;
-    // `rawDt` es el tiempo real transcurrido desde el último frame simulado.
-    const rawDt = this.simAcc;
-    this.simAcc = 0;
+  /**
+   * Un frame simulado. El esqueleto del bucle (rAF, reloj, entrada en cada
+   * rAF, tope de FPS con acumulador y pestaña oculta) vive en `GameLoop`; aquí
+   * solo está lo que la app hace con `rawDt` (tiempo real entre frames).
+   */
+  private step(rawDt: number, now: number): void {
     const t = this.timer.getElapsed();
-    // Tiempo real entre frames para la duración de la partida (el `rawDt` del
-    // motor va topado a 100 ms y subestimaría en equipos lentos).
-    const frameGapMs = this.lastFrameAt === 0 ? 0 : Math.min(1_000, Math.max(0, now - this.lastFrameAt));
-    this.lastFrameAt = now;
 
     // Cuenta atrás de la flecha de viento (solo corre mientras se juega).
     if (this.engine.phase === 'playing' && !this.helpOpen) this.storm.tick(rawDt);
@@ -1000,8 +1072,12 @@ export class GameApp {
     let frameDirty = false;
     if (this.engine.phase === 'playing') {
       this.engine.update(rawDt);
-      if (frameGapMs > 0) this.runPlayedMs += frameGapMs;
+      // Duración real jugada (RunController): huecos > 1 s no cuentan.
+      this.run.tick(now);
       frameDirty = true;
+      // Calidad adaptativa (C3): con p95 sostenido por encima del presupuesto
+      // se degradan los efectos (nunca la resolución), con histéresis.
+      if (this.adaptive.push(rawDt * 1000, now / 1000)) this.debris.setQuality(this.adaptive.quality);
 
       if (this.engine.gridVersion !== this.lastGridV || this.board.busyClearing) {
         this.board.syncLocked(this.engine.grid);
@@ -1076,7 +1152,7 @@ export class GameApp {
       this.renderer.render(this.scene, this.camera);
       this.needsRender = false;
     }
-  };
+  }
 
   /** El viewport cambió: refresca el tamaño cacheado y olvida el encuadre. */
   private onViewportChange(): void {
