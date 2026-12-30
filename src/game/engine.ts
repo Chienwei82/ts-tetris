@@ -38,6 +38,22 @@ export interface EngineOptions {
 }
 const LOCK_DELAY = 0.5;
 const MAX_LOCK_RESETS = 15;
+/**
+ * Ventana de gracia tras la aparición de una pieza (segundos de juego): el
+ * viento, el rayo y el granizo no la tocan mientras dura. Evita que una
+ * tormenta golpee la pieza recién nacida antes de que el jugador la vea.
+ */
+export const SPAWN_GRACE_SECONDS = 0.6;
+
+/**
+ * Top-out por lock-out: una pieza que se fija con TODAS sus celdas en las
+ * filas ocultas (por encima del campo visible) termina la partida, igual que
+ * cuando la pieza nueva no cabe al aparecer (block-out).
+ */
+export function locksAboveVisible(cells: readonly Vec2[]): boolean {
+  if (cells.length === 0) return false;
+  return cells.every((c) => c.y >= VISIBLE_ROWS);
+}
 
 /**
  * Curva logarítmica de gravedad: el intervalo cae como `1 - K·ln(nivel)`.
@@ -103,6 +119,8 @@ export class TetrisEngine implements MutatorHost {
     this._stackHeight = stackHeight(this.grid);
   }
   private fallAcc = 0; private lockAcc = 0; private lockResets = 0;
+  /** Segundos de gracia que le quedan a la pieza recién aparecida. */
+  private graceTimer = 0;
   private readonly rng: () => number;
   private readonly onEvent?: (e: GameEvent) => void;
   constructor(opts: EngineOptions = {}) {
@@ -135,6 +153,7 @@ export class TetrisEngine implements MutatorHost {
     // Estado de tormentas: sin esto, una instancia reutilizada arrastraba las
     // columnas de granizo/roca de la partida anterior.
     this.hailColumns = []; this.drillColumns = [];
+    this.graceTimer = 0;
     this.refreshStackHeight();
     this.gridVersion++;
     this.pendingSpecial = this.rollSpecial();
@@ -171,10 +190,12 @@ export class TetrisEngine implements MutatorHost {
     this.active = { kind, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
     this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.drillUsed = false;
     this.lastActionWasRotation = false; this.lastKickIndex = 0;
+    // Ventana de gracia: las tormentas del Caos no tocan la pieza recién nacida.
+    this.graceTimer = SPAWN_GRACE_SECONDS;
     this.pieceVersion++;
     if (this.collidesActive()) {
       this.phase = 'gameover';
-      this.emit({ type: 'gameover', scoreGained: this.score });
+      this.emit({ type: 'gameover', scoreGained: this.score, reason: 'blockout' });
     } else {
       this.emit({ type: 'spawn' });
     }
@@ -210,6 +231,7 @@ export class TetrisEngine implements MutatorHost {
   }
   update(dt: number): void {
     if (this.phase !== 'playing' || !this.active) return;
+    if (this.graceTimer > 0) this.graceTimer = Math.max(0, this.graceTimer - dt);
     // Tormentas del Caos: avisos, viento y lluvia avanzan con el reloj del juego.
     this.mutators.update(dt);
     if (this.phase !== 'playing' || !this.active) return;
@@ -300,6 +322,14 @@ export class TetrisEngine implements MutatorHost {
   }
   /** La lluvia activa/desactiva el suelo resbaladizo (lo llama el director). */
   setSlippery(on: boolean): void { this.slippery = on; }
+  /** La pieza recién aparecida sigue en su ventana de gracia (sin tormentas). */
+  stormGraceActive(): boolean { return this.graceTimer > 0; }
+  /** Columnas que ocupa la pieza activa (rayos y granizo no las golpean). */
+  activeColumns(): number[] {
+    const cols: number[] = [];
+    for (const c of this.activeCells()) if (!cols.includes(c.x)) cols.push(c.x);
+    return cols;
+  }
   /**
    * Con lluvia, la repetición mantenida acelera: cada paso sigue siendo una
    * celda, pero el ARR se acorta (efecto "resbaladizo" sin saltos dobles).
@@ -379,10 +409,11 @@ export class TetrisEngine implements MutatorHost {
       this.active = { kind: tmp, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
       this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0;
       this.lastActionWasRotation = false; this.lastKickIndex = 0;
+      this.graceTimer = SPAWN_GRACE_SECONDS;
       this.pieceVersion++;
       if (this.collidesActive()) {
         this.phase = 'gameover';
-        this.emit({ type: 'gameover', scoreGained: this.score });
+        this.emit({ type: 'gameover', scoreGained: this.score, reason: 'blockout' });
       } else {
         this.emit({ type: 'spawn' });
       }
@@ -496,12 +527,16 @@ export class TetrisEngine implements MutatorHost {
   }
 
   /** Bomba: revienta las 2 filas del impacto (la de aterrizaje y la contigua hacia
-   *  el monton); lo que quedaba encima cae. El objeto se consume en la explosion. */
-  private applyBomb(cells: Vec2[]): void {
+   *  el monton); lo que quedaba encima cae. El objeto se consume en la explosion.
+   *
+   *  Las filas reventadas **cuentan como líneas limpiadas y puntúan** igual que
+   *  un clear normal (combo, B2B, nivel e hitos incluidos): la bomba es un
+   *  powerup, no un atajo para quitar basura gratis. Devuelve `true` si limpió. */
+  private applyBomb(cells: Vec2[]): boolean {
     const rows = this.bombRowsFor(cells);
-    if (rows.length === 0) return;
+    if (rows.length === 0) { this.emit({ type: 'fizzle', special: 'bomb' }); return false; }
     const blast = this.cellsInRows(rows);
-    if (blast.length === 0) return;
+    if (blast.length === 0) { this.emit({ type: 'fizzle', special: 'bomb' }); return false; }
     for (const y of rows) {
       const row = this.grid[y];
       if (!row) continue;
@@ -510,12 +545,15 @@ export class TetrisEngine implements MutatorHost {
     this.settleColumns();
     this.refreshStackHeight();
     this.gridVersion++;
-    this.emit({ type: 'bomb', rows, cells: blast });
+    const scoreGained = this.rewardClear(rows, cells, 'none', 'bomb');
+    this.emit({ type: 'bomb', rows, cells: blast, linesCleared: rows.length, scoreGained });
+    return true;
   }
   /** Rayo: rompe los BOLT_BREAKS bloques mas altos bajo la base de la pieza. */
   private applyBolt(cells: Vec2[]): void {
     const broken = this.boltTargets(cells);
-    if (broken.length === 0) return;
+    // Sin objetivos el rayo se consume sin efecto: se avisa (B3).
+    if (broken.length === 0) { this.emit({ type: 'fizzle', special: 'bolt' }); return; }
     for (const c of broken) {
       const row = this.grid[c.y];
       if (row) row[c.x] = 0;
@@ -593,13 +631,19 @@ export class TetrisEngine implements MutatorHost {
       // Los powerups NO son piezas de construccion: aplican su efecto sobre las
       // piezas/bloques y el objeto se consume, sin dejar rastro en la grilla.
       // (El taladro ya aplico su efecto al hundirse: drillSink).
-      if (special === 'bomb') this.applyBomb(cells);
+      let scoredClear = false;
+      if (special === 'bomb') scoredClear = this.applyBomb(cells);
       else if (special === 'bolt') this.applyBolt(cells);
       else if (special === 'chatarra') this.applyJunk(cells);
-      // Un powerup no es un clear puntuable: corta la racha (y el B2B) igual
-      // que una pieza normal que no limpia líneas.
-      this.combo = -1;
-      this.b2bChain = 0;
+      // Taladro que no pudo hundirse (suelo o roca encima): se consume sin efecto.
+      else if (special === 'drill' && !this.drillUsed) this.emit({ type: 'fizzle', special: 'drill' });
+      // Un powerup que no limpia filas corta la racha (y el B2B) igual que una
+      // pieza normal sin clear. La bomba que revienta filas ya las puntuó como
+      // clear en `applyBomb` y conserva combo y B2B.
+      if (!scoredClear) {
+        this.combo = -1;
+        this.b2bChain = 0;
+      }
     } else {
       mergePiece(this.grid, cells, pieceKind);
       this.refreshStackHeight();
@@ -607,55 +651,7 @@ export class TetrisEngine implements MutatorHost {
       this.emit({ type: 'lock', cells });
       const cleared: number[] = clearFullRows(this.grid);
       if (cleared.length > 0) {
-        const n = Math.min(4, cleared.length);
-        const clearType = (n === 1 ? 'single' : n === 2 ? 'double' : n === 3 ? 'triple' : 'tetris') as ClearType;
-        const perfectClear = stackHeight(this.grid) < 0;
-        const difficult = isDifficultClear(clearType, tSpin);
-        const b2bActive = difficult && this.b2bChain > 0;
-        const combo = this.combo + 1;
-        const scored = scoreClear({
-          lines: n,
-          clearType,
-          tSpin,
-          b2bActive,
-          level: this.level,
-          combo,
-          perfectClear
-        });
-        this.b2bChain = difficult ? this.b2bChain + 1 : 0;
-        this.combo = combo;
-        this.score += scored.total;
-        this.lines += cleared.length;
-        this.stats.clears[clearType] += 1;
-        if (tSpin === 'mini') this.stats.tspins.mini += 1;
-        else if (tSpin === 'full') this.stats.tspins.full += 1;
-        this.stats.maxCombo = Math.max(this.stats.maxCombo, combo);
-        this.stats.maxB2b = Math.max(this.stats.maxB2b, this.b2bChain);
-        if (perfectClear) this.stats.perfectClears += 1;
-        const levelsGained = Math.floor((this.lines - this.linesAtLevelStart) / LINES_PER_LEVEL);
-        const appliedLevels = Math.max(0, Math.min(levelsGained, MAX_LEVEL - this.level));
-        if (appliedLevels > 0) {
-          this.level += appliedLevels;
-          // Las líneas sobrantes del clear pasan al siguiente nivel; las que ya
-          // habían avanzado el nivel actual no se reutilizan.
-          this.linesAtLevelStart += appliedLevels * LINES_PER_LEVEL;
-          this.levelTime = 0;
-        }
-        this.emit({
-          type: 'clear',
-          lines: cleared.length,
-          clearType,
-          rows: cleared,
-          cells,
-          scoreGained: scored.total,
-          level: this.level,
-          comboCount: combo > 0 ? combo : 0,
-          tSpin,
-          b2b: this.b2bChain,
-          perfectClear
-        });
-        if (appliedLevels > 0) this.emit({ type: 'levelup', level: this.level });
-        if (combo > 0) this.emit({ type: 'combo', comboCount: combo, comboBonus: scored.comboBonus, level: this.level });
+        this.rewardClear(cleared, cells, tSpin, 'piece');
       } else {
         this.combo = -1;
         this.b2bChain = 0;
@@ -676,10 +672,75 @@ export class TetrisEngine implements MutatorHost {
           this.emit({ type: 'tspin', kind: tSpin, scoreGained: scored.total });
         }
       }
+      // Top-out por lock-out: la pieza se fijó entera en las filas ocultas.
+      if (locksAboveVisible(cells)) {
+        this.phase = 'gameover';
+        this.emit({ type: 'gameover', scoreGained: this.score, reason: 'lockout' });
+      }
     }
     this.special = null;
     this.canHold = true;
     if (this.phase === 'playing') this.spawn();
+  }
+
+  /**
+   * Puntuación, estadísticas, subida de nivel y eventos de un clear.
+   * Lo comparten la pieza fijada (`source: 'piece'`) y la bomba (`'bomb'`),
+   * para que un clear con bomba valga exactamente lo mismo que uno normal.
+   * Devuelve los puntos ganados.
+   */
+  private rewardClear(cleared: number[], cells: Vec2[], tSpin: TSpinKind, source: 'piece' | 'bomb'): number {
+    const n = Math.min(4, cleared.length);
+    const clearType = (n === 1 ? 'single' : n === 2 ? 'double' : n === 3 ? 'triple' : 'tetris') as ClearType;
+    const perfectClear = stackHeight(this.grid) < 0;
+    const difficult = isDifficultClear(clearType, tSpin);
+    const b2bActive = difficult && this.b2bChain > 0;
+    const combo = this.combo + 1;
+    const scored = scoreClear({
+      lines: n,
+      clearType,
+      tSpin,
+      b2bActive,
+      level: this.level,
+      combo,
+      perfectClear
+    });
+    this.b2bChain = difficult ? this.b2bChain + 1 : 0;
+    this.combo = combo;
+    this.score += scored.total;
+    this.lines += cleared.length;
+    this.stats.clears[clearType] += 1;
+    if (tSpin === 'mini') this.stats.tspins.mini += 1;
+    else if (tSpin === 'full') this.stats.tspins.full += 1;
+    this.stats.maxCombo = Math.max(this.stats.maxCombo, combo);
+    this.stats.maxB2b = Math.max(this.stats.maxB2b, this.b2bChain);
+    if (perfectClear) this.stats.perfectClears += 1;
+    const levelsGained = Math.floor((this.lines - this.linesAtLevelStart) / LINES_PER_LEVEL);
+    const appliedLevels = Math.max(0, Math.min(levelsGained, MAX_LEVEL - this.level));
+    if (appliedLevels > 0) {
+      this.level += appliedLevels;
+      // Las líneas sobrantes del clear pasan al siguiente nivel; las que ya
+      // habían avanzado el nivel actual no se reutilizan.
+      this.linesAtLevelStart += appliedLevels * LINES_PER_LEVEL;
+      this.levelTime = 0;
+    }
+    this.emit({
+      type: 'clear',
+      lines: cleared.length,
+      clearType,
+      rows: cleared,
+      cells,
+      scoreGained: scored.total,
+      level: this.level,
+      comboCount: combo > 0 ? combo : 0,
+      tSpin,
+      b2b: this.b2bChain,
+      perfectClear,
+      source
+    });
+    if (appliedLevels > 0) this.emit({ type: 'levelup', level: this.level });
+    if (combo > 0) this.emit({ type: 'combo', comboCount: combo, comboBonus: scored.comboBonus, level: this.level });
+    return scored.total;
   }
 
   /** Relámpago: corta las celdas objetivo, compacta columnas y notifica. */

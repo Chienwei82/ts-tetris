@@ -189,6 +189,14 @@ export class MutatorDirector {
       this.emit({ kind: 'wind-warn', dir: this.windDir, seconds: this.config.windWarnSec });
     }
     if (this.gustTimer > 0) return;
+    if (this.host.stormGraceActive()) {
+      // La pieza recién aparecida está en su ventana de gracia: el empuje espera
+      // (la flecha se vuelve a anunciar con la misma dirección) (B2).
+      this.gustWarned = true;
+      this.gustTimer = this.config.windWarnSec;
+      this.emit({ kind: 'wind-warn', dir: this.windDir, seconds: this.config.windWarnSec });
+      return;
+    }
     const dir = this.windDir;
     const moved = this.host.pushWind(dir);
     this.emit({ kind: 'wind-gust', dir, moved });
@@ -205,6 +213,8 @@ export class MutatorDirector {
   private updateLightning(dt: number): void {
     this.strikeTimer -= dt;
     if (this.strikeTimer > 0) return;
+    // Ventana de gracia tras el spawn: el rayo no puede golpear la pieza nueva.
+    if (this.host.stormGraceActive()) { this.strikeTimer = 0.2; return; }
     const cells = this.pickLightningCells();
     if (cells.length > 0) {
       this.host.lightningStrike(cells);
@@ -216,6 +226,7 @@ export class MutatorDirector {
   private updateHail(dt: number): void {
     this.fallTimer -= dt;
     if (this.fallTimer > 0) return;
+    if (this.host.stormGraceActive()) { this.fallTimer = 0.2; return; }
     const columns = this.pickHailColumns();
     if (columns.length > 0) {
       this.host.dropHail(columns);
@@ -228,7 +239,10 @@ export class MutatorDirector {
 
   private pickLightningCells(): Vec2[] {
     const breaks = this.config.lightningBreaks;
-    const cols = this.host.occupiedColumns();
+    // El rayo no corta la columna de la pieza activa (sería un golpe invisible
+    // al jugador): se eligen solo columnas libres de la pieza.
+    const blocked = new Set(this.host.activeColumns());
+    const cols = this.host.occupiedColumns().filter((c) => !blocked.has(c));
     if (cols.length === 0) return [];
     const count = Math.min(breaks, cols.length);
     const pool = [...cols];
@@ -247,7 +261,9 @@ export class MutatorDirector {
 
   private pickHailColumns(): number[] {
     const count = this.config.hailMaxPerWave;
-    const pool = Array.from({ length: COLS }, (_, i) => i);
+    // El granizo tampoco cae sobre las columnas de la pieza activa (B2).
+    const blocked = new Set(this.host.activeColumns());
+    const pool = Array.from({ length: COLS }, (_, i) => i).filter((c) => !blocked.has(c));
     const out: number[] = [];
     for (let i = 0; i < count && pool.length > 0; i++) {
       const idx = Math.min(pool.length - 1, Math.floor(this.rng() * pool.length));

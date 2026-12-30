@@ -53,7 +53,13 @@ export interface GameEventHardDrop {
   distance: number;
 }
 export interface GameEventLevelUp { type: 'levelup'; level: number }
-export interface GameEventGameOver { type: 'gameover'; scoreGained: number }
+/**
+ * Fin de partida. `reason` formaliza el top-out:
+ *  - `blockout`: la pieza nueva no cabe al aparecer;
+ *  - `lockout`: la pieza se fijó con todas sus celdas en las filas ocultas.
+ */
+export type TopOutReason = 'blockout' | 'lockout';
+export interface GameEventGameOver { type: 'gameover'; scoreGained: number; reason: TopOutReason }
 export interface GameEventClear {
   type: 'clear';
   /** Número de líneas limpiadas (1-4). */
@@ -76,6 +82,8 @@ export interface GameEventClear {
   b2b: number;
   /** El tablero queda vacío tras limpiar. */
   perfectClear: boolean;
+  /** De dónde viene el clear: pieza fijada (por defecto) o explosión de bomba. */
+  source?: 'piece' | 'bomb';
 }
 export interface GameEventCombo {
   type: 'combo';
@@ -96,6 +104,15 @@ export interface GameEventBomb {
   type: 'bomb';
   rows: number[];
   cells: Vec2[];
+  /** Filas reventadas que además se puntúan como clear (decisión B4). */
+  linesCleared: number;
+  /** Puntos ganados por esas filas (0 si la explosión no limpió nada). */
+  scoreGained: number;
+}
+/** Powerup que se consume sin encontrar objetivo (bomba/rayo/taladro). */
+export interface GameEventFizzle {
+  type: 'fizzle';
+  special: 'bomb' | 'bolt' | 'drill';
 }
 export interface GameEventBolt {
   type: 'bolt';
@@ -147,7 +164,8 @@ export type GameEvent =
   | GameEventJunk
   | GameEventLightning
   | GameEventHail
-  | GameEventDrillStrike;
+  | GameEventDrillStrike
+  | GameEventFizzle;
 
 export type GameEventType = GameEvent['type'];
 

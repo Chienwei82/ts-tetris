@@ -26,6 +26,10 @@ class RecordingHost implements MutatorHost {
   drillStrike(column: number): void { this.drillStrikes.push(column); }
   occupiedColumns(): number[] { return [0, 1, 2]; }
   topCell(_col: number): number { return 0; }
+  grace = false;
+  activeCols: number[] = [];
+  stormGraceActive(): boolean { return this.grace; }
+  activeColumns(): number[] { return this.activeCols; }
 }
 
 describe('MutatorDirector (lógica pura)', () => {
@@ -323,5 +327,60 @@ describe('MutatorDirector lightning/hail', () => {
     // La columna debe estar en rango válido
     expect(host.drillStrikes[0]).toBeGreaterThanOrEqual(0);
     expect(host.drillStrikes[0]).toBeLessThan(COLS);
+  });
+});
+
+describe('ventana de gracia y objetivos de tormenta (B2)', () => {
+  it('el viento no empuja mientras la pieza recién nacida está en gracia', () => {
+    const host = new RecordingHost();
+    host.grace = true;
+    const events: MutatorEvent[] = [];
+    const d = new MutatorDirector({
+      seed: 7, enabled: true, host,
+      config: { pool: ['wind'], firstDelaySec: 0, warnSec: 0, activeSec: 10, windWarnSec: 1, windFirstGustSec: 1, windIntervalSec: 20 },
+      onEvent: (e) => events.push(e)
+    });
+    for (let i = 0; i < 100; i++) d.update(0.05);
+    expect(host.pushes).toEqual([]);
+    expect(events.some((e) => e.kind === 'wind-gust')).toBe(false);
+    // Al acabar la gracia el empuje llega.
+    host.grace = false;
+    for (let i = 0; i < 80; i++) d.update(0.05);
+    expect(host.pushes.length).toBeGreaterThan(0);
+  });
+
+  it('el rayo no elige columnas de la pieza activa', () => {
+    const host = new RecordingHost();
+    host.activeCols = [0, 1];
+    const d = new MutatorDirector({
+      seed: 1, enabled: true, host,
+      config: { pool: ['lightning'], firstDelaySec: 0, warnSec: 0, activeSec: 5, cooldownSec: 0.1, lightningFirstStrikeSec: 0.2, lightningIntervalSec: 5, lightningBreaks: 2 },
+    });
+    for (let i = 0; i < 20; i++) d.update(0.05);
+    const strike = host.lightningStrikes[0] ?? [];
+    expect(strike.length).toBe(1);
+    expect(strike.every((c) => c.x === 2)).toBe(true);
+  });
+
+  it('el granizo no cae en columnas de la pieza activa', () => {
+    const host = new RecordingHost();
+    host.activeCols = [0, 1, 2];
+    const d = new MutatorDirector({
+      seed: 2, enabled: true, host,
+      config: { pool: ['hail'], firstDelaySec: 0, warnSec: 0, activeSec: 5, cooldownSec: 0.1, hailFirstFallSec: 0.2, hailIntervalSec: 5, hailMeltSec: 5 },
+    });
+    for (let i = 0; i < 20; i++) d.update(0.05);
+    const cols = host.hailDrops[0] ?? [];
+    expect(cols.length).toBeGreaterThan(0);
+    expect(cols.every((c) => !host.activeCols.includes(c))).toBe(true);
+  });
+
+  it('el motor abre la gracia al aparecer y la agota con el reloj del juego', () => {
+    const e = new TetrisEngine({ rng: seqRng(), mode: 'chaos', seed: 5 });
+    e.start();
+    expect(e.stormGraceActive()).toBe(true);
+    expect(e.activeColumns().length).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) e.update(0.05);
+    expect(e.stormGraceActive()).toBe(false);
   });
 });

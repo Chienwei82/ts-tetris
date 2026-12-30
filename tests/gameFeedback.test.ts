@@ -144,7 +144,7 @@ describe('GameFeedback', () => {
 
   it('gameover cierra la música con final suave y avisa a la app', () => {
     const f = setup();
-    f.feedback.handle({ type: 'gameover', scoreGained: 1200 });
+    f.feedback.handle({ type: 'gameover', scoreGained: 1200, reason: 'blockout' });
     expect(f.sound.play).toHaveBeenCalledWith('gameover');
     expect(f.music.resolveEnding).toHaveBeenCalledTimes(1);
     expect(f.hooks.gameOver).toHaveBeenCalledTimes(1);

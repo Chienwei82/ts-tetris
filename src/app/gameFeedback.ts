@@ -108,7 +108,16 @@ export class GameFeedback {
           board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xffb03a, 9, 3.6, 3.8);
           board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xe04e39, 5, 2.8, 3.0);
         }
-        fx.announce('critical', '💣 BOOM — 2 filas reventadas', 1700);
+        fx.announce('critical', e.linesCleared > 0
+          ? '💣 BOOM — ' + e.linesCleared + ' filas · +' + e.scoreGained
+          : '💣 BOOM — 2 filas reventadas', 1700);
+        break;
+      }
+      case 'fizzle': {
+        // El powerup se consumió sin encontrar nada: el jugador debe saberlo (B3).
+        sound.play('fizzle');
+        const who = e.special === 'bomb' ? 'La bomba' : e.special === 'bolt' ? 'El rayo' : 'El taladro';
+        fx.announce('routine', '💨 ' + who + ' no encontró objetivo', 1500);
         break;
       }
       case 'bolt': {
@@ -230,13 +239,16 @@ export class GameFeedback {
         const perfectClear = e.perfectClear;
         const motion = flags.motion();
         const debrisOn = flags.debrisOn();
+        // La explosión de la bomba ya anunció y sonó: su clear no repite aviso ni
+        // sonido (sí conserva partículas, barrrido, flash y escombros).
+        const fromBomb = e.source === 'bomb';
         const big = tSpin !== 'none' || perfectClear || comboCount >= 2 || b2b >= 2;
         intensity.event(n >= 4 || tSpin !== 'none' ? 'tetris' : 'clear');
         hud.pulseScore();
         hud.setCombo(comboCount);
         // Un single se lee en el marcador; los textos 3D se reservan para logros.
         const clearLabel = tSpin === 'full' ? 'T-SPIN' : tSpin === 'mini' ? 'MINI T-SPIN' : perfectClear ? 'PERFECT CLEAR' : undefined;
-        if (rows.length > 0 && (n > 1 || big)) {
+        if (!fromBomb && rows.length > 0 && (n > 1 || big)) {
           board.showClearText(clearType, rows, comboCount, motion ? 0.1 : 0, clearLabel);
         }
         // Partículas temáticas por tipo de clear.
@@ -254,11 +266,13 @@ export class GameFeedback {
             board.particles.burst(new THREE.Vector3(p.x, p.y, 1.1), 0xffcb3d, Math.min(24, 8 + comboCount * 2), 4.4, 4.2);
           }
         }
-        if (tSpin !== 'none') sound.play('tspin');
-        else if (perfectClear) sound.play('perfectclear');
-        else if (n >= 4) sound.play('tetris');
-        else sound.play('clear', n);
-        if (n > 1 || big) {
+        if (!fromBomb) {
+          if (tSpin !== 'none') sound.play('tspin');
+          else if (perfectClear) sound.play('perfectclear');
+          else if (n >= 4) sound.play('tetris');
+          else sound.play('clear', n);
+        }
+        if (!fromBomb && (n > 1 || big)) {
           // Un único aviso con desglose: título (clear/T-spin/PC) · puntos · combo · B2B.
           const summary = clearSummary({
             clearType,

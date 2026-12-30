@@ -138,6 +138,13 @@ bufferea y el buffer se limpia al pausar, reiniciar o abrir ayuda/ranking).
 - **Subida de nivel híbrida**: 10 líneas **o 45 s** de juego (lo que llegue
   antes), con tope en el nivel 20. Al subir por líneas el reloj del nivel se
   reinicia y viceversa.
+- **Top-out formal**: la partida termina por **block-out** (la pieza nueva no
+  cabe al aparecer) o por **lock-out** (una pieza se fija con todas sus celdas
+  en las 2 filas ocultas de margen que hay sobre el campo visible). El evento
+  `gameover` indica el motivo.
+- **Reinicio protegido**: si la partida en curso lleva más de 20 s y tiene
+  puntos, el primer `R` solo avisa («pulsa R otra vez») y el segundo reinicia;
+  al empezar, en pausa corta o en fin de partida el reinicio es inmediato.
 - **Gauge de dificultad** en el HUD: se llena hacia el siguiente nivel y su
   color/leyenda indican la regla que va ganando (líneas en verde, reloj en azul).
 - **Selector de nivel inicial (1–20)** en la pantalla de inicio; el nivel
@@ -147,7 +154,10 @@ bufferea y el buffer se limpia al pausar, reiniciar o abrir ayuda/ranking).
   en vez de una pieza (se anuncia con badge en el preview y con un chip
   coloreado por tipo en el HUD). Al bloquearse aplica su efecto: los powerups
   ventajosos desaparecen sin dejar bloques y la chatarra deja basura:
-  - 💣 **Bomba**: revienta 2 filas (la de aterrizaje y la contigua).
+  - 💣 **Bomba**: revienta 2 filas (la de aterrizaje y la contigua). Las filas
+    reventadas **cuentan como líneas limpiadas y puntúan** igual que un clear
+    normal (doble, combo, B2B, nivel e hitos incluidos): es un powerup, no un
+    atajo para quitar basura gratis.
   - ⚡ **Rayo**: rompe los 4 bloques más altos bajo su base.
   - 🔩 **Taladro**: se hunde 2 filas destruyendo lo que tiene debajo (una sola
     vez por pieza; viaja con la reserva).
@@ -160,11 +170,17 @@ bufferea y el buffer se limpia al pausar, reiniciar o abrir ayuda/ranking).
   (las 2 filas de la bomba, los bloques del rayo, las celdas del taladro o la
   huella de la chatarra) con una guía pulsante, y el objeto flota y gira sobre
   la pieza fantasma.
+  Si un powerup **no encuentra objetivo** (bomba sobre el vacío, rayo sin bloques
+  debajo o taladro que no puede hundirse), el objeto se consume y el HUD lo avisa
+  (💨) en vez de desaparecer en silencio.
   **Tradicional es siempre el modo por defecto al arrancar**: elegir Caos vale
   solo para la partida que se empieza y no se recuerda entre sesiones.
 - **Tormentas del Caos** (solo en Caos): a los 18 s llega la primera, avisada
   1,6 s antes; luego hay 12 s de calma. Solo hay una a la vez y no se repite la
   misma dos veces seguidas. El chip del HUD se colorea según la tormenta.
+  **Ventana de gracia**: tras cada aparición hay 0,6 s en los que el viento, el
+  rayo y el granizo no tocan la pieza nueva; además el rayo y el granizo nunca
+  eligen las columnas de la pieza activa (el viento sigue empujando 1 celda).
   - 🌬️ **Viento**: sopla cada 6 s durante 18 s. Una flecha marca la dirección
     **1,2 s antes** de cada empuje; la pieza activa se mueve 1 celda si cabe
     (contra la pared el golpe se pierde). Los personajes se inclinan y vuelan
@@ -229,6 +245,14 @@ bufferea y el buffer se limpia al pausar, reiniciar o abrir ayuda/ranking).
   O lunares, T, S/Z diagonales opuestas y J/L chevrones. El mismo trazo se aplica
   a los bloques 3D, al preview, a la reserva y a los iconos de la ayuda, para
   distinguir piezas sin depender del color (daltonismo, pantallas lavadas).
+- **Alto contraste** (ajuste opcional): refuerza texto y bordes del HUD, quita
+  sombras de texto y deja la hoja del tablero **opaca** para leer mejor piezas y
+  huecos. Se guarda en `localStorage` (`tetris-3d:high-contrast`).
+- **Tamaño de la interfaz** (100 / 110 / 125 %): escala el HUD y la barra
+  inferior (variable CSS `--ui-scale`) sin tocar el lienzo ni el encuadre.
+- **Diálogos modales**: ayuda, Top, selector de controles y envío de puntaje
+  bloquean el fondo con `inert` (además de la trampa de foco), para que ni Tab
+  ni los lectores de pantalla salgan del diálogo.
 - La pieza activa lleva **contorno de papel iluminado** y algo más de brillo
   propio: se distingue de las ya fijadas incluso con el tablero lleno.
 - **Zona de peligro** en las 4 filas superiores y chip de aviso cuando la pila
@@ -294,6 +318,7 @@ src/
       boltPath.ts       Trazado dentado del rayo (puro, testeado, RNG inyectable)
       fxRandom.ts       RNG exclusivo de efectos, independiente de la semilla del juego
       fxQuality.ts      Tipo y validación de la calidad de efectos
+      adaptiveQuality.ts Calidad adaptativa por p95 de frame, con histéresis (puro, testeado)
     scenarios/      Escenarios 3D modulares (uno cada 5 niveles desde el 3)
       scenario.ts        Interfaz Scenario/ScenarioLook + disposeResources (liberación de GPU)
       scenarioRegistry.ts Registro único de escenarios (rechaza ids duplicados)
@@ -316,6 +341,8 @@ src/
     scoreboard.ts      Overlay del Top con pestañas Tradicional/Caos y plataforma PC/Móvil, estados de carga/error/vacío
     leaderboardStatus.ts Aviso de API caída en inicio/pausa (nunca oculta el botón)
     levelBannerTheme.ts Fondo/animación del cartel para cada nivel (puro)
+    restartGuard.ts    Cuándo un R pide confirmación (puro, testeado)
+    modalLock.ts       Fondo `inert` mientras hay un diálogo modal abierto (pila de diálogos)
   leaderboard/ Compartido cliente/servidor (sin DOM ni Node):
     types.ts      DTOs, cotas y LEADERBOARD_MODES (classic/chaos)
     rules.ts      Sanitizado y validación del envío (solo nivel 1)
@@ -326,6 +353,7 @@ src/
               (resize/orientation/visualViewport, pixel ratio limitado)
     platform.ts   GamePlatform (pc/mobile) y su relación con el modo de controles (puro)
   audio/      Efectos sintetizados WebAudio (sin assets), incluido el trueno
+    audioContext.ts    AudioContext único compartido por SFX y música (no se cierra al liberar un motor)
     musicConstants.ts  Tonalidad, BPM, umbrales de capas, semillas curadas
     musicRng.ts        RNG determinista (mulberry32) + RNG por compás
     musicPatterns.ts   Progresiones/grooves, arpegio pentatónico, mapeo intensity (puro)
@@ -340,6 +368,7 @@ src/
              touch.e2e.ts      controles táctiles jugables, sin solapes y dentro del viewport
              responsive.e2e.ts seis tamaños (390×844 … 1280×800) con capturas adjuntas
              perf.e2e.ts       presupuesto de frame time p95 (@perf, se corre aislado)
+             accessibility.e2e.ts inert en diálogos, alto contraste/escala y reinicio protegido (R)
              support.ts        almacenamiento sembrado, API/analítica/fuentes simuladas y vigilante de consola
   app.ts      GameApp: composition root (estado, bucle de render con render condicional
               por frame sucio, música, efectos y entrada unificada)
@@ -347,6 +376,8 @@ src/
     gameFeedback.ts   eventos del motor → sonido, partículas, HUD y avisos
     stormPresenter.ts puesta en escena de las tormentas del Caos
     scoreSubmit.ts    formulario de envío del puntaje al terminar
+    runController.ts  identidad y cronómetro de la partida (id, nivel, plataforma, duración) (puro, testeado)
+    gameLoop.ts       bucle rAF: reloj, entrada por frame, tope de FPS con acumulador (testeado)
     dom.ts            acceso por id con error claro si falta un elemento
   main.ts     Punto de entrada delgado: solo importa y arranca GameApp
 ```
@@ -368,6 +399,18 @@ La lógica (`src/game`) no importa three.js ni el DOM: se prueba sin navegador.
 - **TS estricto y borrable**: `strict` + `noUncheckedIndexedAccess` + `noUnusedLocals/Parameters`,
   `verbatimModuleSyntax` y `erasableSyntaxOnly` (sin enums ni *parameter properties*): el código
   también es válido para el *type stripping* nativo de Node. Tipado sin `any`.
+- **Un solo `AudioContext`** (`audio/audioContext.ts`): SFX y música cuelgan sus propios
+  `GainNode`s del contexto compartido y al liberar un motor se desconectan sus nodos, nunca
+  se cierra el contexto. Antes cada `MusicEngine` (uno por género en el crossfade) y `SoundFX`
+  creaban el suyo; en Safari/iOS los contextos simultáneos están muy limitados y crear/cerrar
+  contextos repetidamente provoca cortes.
+- **Calidad adaptativa con histéresis**: el bucle pasa el `p95` del intervalo entre frames
+  (ventanas de 3 s) a `render/fx/adaptiveQuality.ts`; con dos ventanas lentas seguidas
+  (p95 > 28 ms) baja un escalón de calidad de efectos y con cuatro rápidas (p95 < 15 ms)
+  lo recupera, siempre por debajo del techo elegido por el jugador. Se degradan partículas y
+  efectos, nunca la resolución.
+- **Fuente no bloqueante**: la hoja de Google Fonts se carga con `media="print"` +
+  `onload` (y `<noscript>` de respaldo); mientras tanto el HUD usa el fallback del sistema.
 - **three.js en su propio chunk** con `build.rolldownOptions.output.codeSplitting` (API de Rolldown
   que sustituye a `manualChunks`): la caché del navegador sobrevive a cambios de la app.
 - **APIs modernas de three**: `Timer` (core desde r179) + Page Visibility API en lugar de `Clock`
