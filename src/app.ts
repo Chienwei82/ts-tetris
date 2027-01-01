@@ -16,7 +16,7 @@ import { createFxRandom } from './render/fx/fxRandom.js';
 import type { MutatorId } from './game/mutators/types.js';
 import { isFxQuality } from './render/fx/fxQuality.js';
 import type { FxQuality } from './render/fx/fxQuality.js';
-import { frameFor } from './render/framing.js';
+import { frameBandsFor, frameFor } from './render/framing.js';
 import type { Frame } from './render/framing.js';
 import { refreshPointScales } from './render/particles.js';
 import { createScene } from './render/scene.js';
@@ -109,6 +109,7 @@ export class GameApp {
   private readonly scoreSubmit: ScoreSubmitForm;
   /** Referencias DOM que se usan tras el arranque (evita getElementById repetidos). */
   private readonly btnEffects = byId<HTMLButtonElement>('btn-effects');
+  private readonly btnEffectsLabel = this.btnEffects.querySelector('.bb-label');
   private readonly btnMusic = byId<HTMLButtonElement>('btn-music');
   private readonly btnMusicLabel = this.btnMusic.querySelector('.bb-label');
   private readonly helpOverlay = byId<HTMLDivElement>('help-overlay');
@@ -357,6 +358,8 @@ export class GameApp {
       onChoose: (mode) => {
         this.input.setMode(mode);
         document.body.classList.toggle('touch', mode === 'touch');
+        this.frameKey = '';
+        this.needsRender = true;
       },
       onOpenChange: (open) => {
         this.input.setEnabled(!open);
@@ -511,6 +514,8 @@ export class GameApp {
   private applyUiScale(scale: UiScale, persist = true): void {
     this.uiScale = scale;
     document.documentElement.style.setProperty('--ui-scale', String(scale / 100));
+    this.frameKey = '';
+    this.needsRender = true;
     if (persist) saveUiScale(scale);
   }
 
@@ -706,9 +711,11 @@ export class GameApp {
     this.stage.setEffectsEnabled(on, immediate);
     this.chaosFx.setEnabled(on);
     this.storm.setEffects(on);
-    const label = on ? 'EFECTOS ON' : 'EFECTOS OFF';
-    this.btnEffects.textContent = label;
+    const label = on ? ' Efectos: ON' : ' Efectos: OFF';
+    if (this.btnEffectsLabel) this.btnEffectsLabel.textContent = label;
+    else this.btnEffects.textContent = '✨' + label;
     this.btnEffects.setAttribute('aria-pressed', String(on));
+    this.btnEffects.setAttribute('aria-label', 'Efectos del fondo: ' + (on ? 'activados' : 'desactivados'));
     this.btnEffects.classList.toggle('off', !on);
     if (persist) saveEffectsEnabled(on);
     this.refreshBackdrop();
@@ -1162,16 +1169,16 @@ export class GameApp {
   }
 
   private currentFrame(): Frame {
-    const h = this.winH;
-    const compact = this.winW <= 720 || h <= 480;
-    const touch = this.input.getMode() === 'touch';
-    // La tira compacta conserva ahora score, nivel, líneas, gauge y previews.
-    const top = (compact ? 104 : 0) / h;
-    const bottom = (touch && compact && this.camera.aspect < 1 ? 200 : 0) / h;
-    const key = this.camera.aspect + ':' + top + ':' + bottom;
+    const bands = frameBandsFor({
+      width: this.winW,
+      height: this.winH,
+      touch: this.input.getMode() === 'touch',
+      uiScale: this.uiScale / 100,
+    });
+    const key = this.camera.aspect + ':' + bands.top + ':' + bands.bottom;
     if (key !== this.frameKey) {
       this.frameKey = key;
-      this.frame = frameFor(this.camera.aspect, { top, bottom });
+      this.frame = frameFor(this.camera.aspect, bands);
     }
     return this.frame;
   }

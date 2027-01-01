@@ -143,7 +143,7 @@ export class BoardRenderer {
   /** Bloques de chatarra que deja la pieza desventajosa del Caos. */
   private junkState = new Set<number>();
   private readonly junkBlockMaterial = new THREE.MeshToonMaterial({ color: JUNK_COLOR, fog: false });
-  private junkIMesh = new THREE.InstancedMesh(this.geo, new THREE.MeshToonMaterial({ color: JUNK_COLOR, fog: false }), MAX_LOCKED);
+  private junkIMesh = new THREE.InstancedMesh(this.geo, this.junkBlockMaterial, MAX_LOCKED);
   /** Guía luminosa de la zona de impacto del powerup activo (bomba/rayo/taladro). */
   private guideIMesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.94, 0.94, 0.05),
@@ -368,10 +368,11 @@ export class BoardRenderer {
   }
 
   private rebuildDrill(): void {
-    this.fillInstances(this.drillIMesh, this.drillState, 0.46);
+    this.fillInstances(this.drillIMesh, this.drillState, 0);
+    this.shadowDirty = true;
   }
   private rebuildJunk(): void {
-    this.fillInstances(this.junkIMesh, this.junkState, 0.46);
+    this.fillInstances(this.junkIMesh, this.junkState, 0);
     this.shadowDirty = true;
   }
   private makeJunkBlock(): THREE.Group {
@@ -560,6 +561,9 @@ export class BoardRenderer {
         this.burstHailMelt(k);
         hailChanged = true;
       }
+    }
+    for (const k of this.drillState) {
+      if (!seenDrill.has(k)) { this.drillState.delete(k); drillChanged = true; }
     }
     for (const k of this.junkState) {
       if (!seenJunk.has(k)) { this.junkState.delete(k); junkChanged = true; }
@@ -891,12 +895,18 @@ export class BoardRenderer {
     const stagger = Math.max(0, opts.stagger ?? 0);
     const cleared: ClearedCell[] = [];
     const orderedRows = [...rows].sort((a, b) => a - b);
+    let drillCleared = false;
     for (let rowIndex = 0; rowIndex < orderedRows.length; rowIndex++) {
       const r = orderedRows[rowIndex] as number;
       const meshes: THREE.Group[] = [];
       // Materialize the row's instances as regular blocks so they can fly away.
       for (let c = 0; c < COLS; c++) {
         const k = this.key(c, r);
+        if (this.drillState.has(k)) {
+          this.drillState.delete(k);
+          drillCleared = true;
+          continue;
+        }
         if (this.junkState.has(k)) {
           const p = cellToWorld(c, r);
           cleared.push({ kind: 'X', x: p.x, y: p.y });
@@ -954,6 +964,7 @@ export class BoardRenderer {
       }
     }
     this.rebuildLocked();
+    if (drillCleared) this.rebuildDrill();
     this.rebuildJunk();
     return cleared;
   }

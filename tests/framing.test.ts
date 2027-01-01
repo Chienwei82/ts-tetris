@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frameFor, PLAY_HALF_H, PLAY_HALF_W } from '../src/render/framing.js';
+import { frameBandsFor, frameFor, PLAY_HALF_H, PLAY_HALF_W } from '../src/render/framing.js';
 
 /** tan(fov/2) con la FOV de la app (40°). */
 const TAN_HALF = Math.tan((40 * Math.PI) / 360);
@@ -54,5 +54,37 @@ describe('frameFor', () => {
     const f = frameFor(1, { top: 0.6, bottom: 0.6 });
     expect(Number.isFinite(f.dist)).toBe(true);
     expect(f.dist).toBeGreaterThan(0);
+  });
+});
+
+describe('frameBandsFor', () => {
+  it('en escritorio reserva bandas para el título superior y la barra inferior', () => {
+    const b = frameBandsFor({ width: 1280, height: 800, touch: false });
+    expect(b.top).toBeCloseTo(80 / 800, 5);
+    expect(b.bottom).toBeCloseTo(68 / 800, 5);
+  });
+
+  it('en escritorio la banda inferior crece con la escala de interfaz', () => {
+    const normal = frameBandsFor({ width: 1280, height: 800, touch: false, uiScale: 1 });
+    const big = frameBandsFor({ width: 1280, height: 800, touch: false, uiScale: 1.25 });
+    expect(big.bottom).toBeGreaterThan(normal.bottom);
+  });
+
+  it('en tableta táctil grande no reserva barra inferior (las utilidades van al lateral)', () => {
+    const b = frameBandsFor({ width: 820, height: 1180, touch: true });
+    expect(b.top).toBeCloseTo(80 / 1180, 5);
+    expect(b.bottom).toBe(0);
+  });
+
+  it('en móvil vertical reserva la tira superior y los controles táctiles inferiores', () => {
+    const b = frameBandsFor({ width: 390, height: 844, touch: true });
+    expect(b.top).toBeCloseTo(104 / 844, 5);
+    expect(b.bottom).toBeCloseTo(200 / 844, 5);
+  });
+
+  it('en móvil horizontal reserva solo la tira superior', () => {
+    const b = frameBandsFor({ width: 844, height: 390, touch: true });
+    expect(b.top).toBeCloseTo(104 / 390, 5);
+    expect(b.bottom).toBe(0);
   });
 });

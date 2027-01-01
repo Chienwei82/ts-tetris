@@ -38,6 +38,24 @@ test('controles táctiles: jugables, sin solapes y dentro del viewport', async (
   await page.locator('#tc-drop').tap();
   await expect(page.locator('#score')).not.toHaveText('0');
 
+  // El botón de efectos conserva el icono compacto (sin texto invadiendo el tablero).
+  const btnEffects = await boxOf(page, '#btn-effects');
+  expect(btnEffects.width, '#btn-effects compacto en táctil').toBeLessThanOrEqual(60);
+
+  // El canvas no recibe tamaño inline en píxeles (manda el CSS 100%/100dvh).
+  const inlineSize = await page.evaluate(() => {
+    const el = document.getElementById('scene');
+    return { w: el?.style.width ?? '', h: el?.style.height ?? '' };
+  });
+  expect(inlineSize).toEqual({ w: '', h: '' });
+
+  // Los avisos flotantes (#hud-alerts) y el chip de tormenta no están ocultos en móvil.
+  const alertsDisplay = await page.evaluate(() => {
+    const alerts = document.getElementById('hud-alerts');
+    return alerts ? getComputedStyle(alerts).display : 'none';
+  });
+  expect(alertsDisplay).not.toBe('none');
+
   // El HUD conserva puntos, nivel, líneas y previews dentro del viewport.
   for (const selector of ['#hud-left', '#next', '#hold', '#bottom-bar']) {
     const box = await boxOf(page, selector);

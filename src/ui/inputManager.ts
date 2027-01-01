@@ -52,7 +52,7 @@ export class InputManager {
   /** Ajusta el DAS/ARR de teclado, táctil y mando a la vez. */
   setDasTiming(dasMs: number, arrMs: number): void {
     const dasSec = Math.max(0, dasMs) / 1000;
-    const arrSec = Math.max(0.008, arrMs) / 1000;
+    const arrSec = Math.max(8, arrMs) / 1000;
     this.keyboard.setTiming(dasSec, arrSec);
     this.touch.setTiming(dasSec, arrSec);
     this.gamepad.setTiming(dasSec, arrSec);

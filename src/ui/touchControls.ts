@@ -55,8 +55,10 @@ export class TouchControls {
   /** Call each frame for button auto-shift. */
   update(dt: number): void {
     const rate = this.actions.repeatRate?.() ?? 1;
-    this.leftShift.update(dt, this.stepLeft, rate);
-    this.rightShift.update(dt, this.stepRight, rate);
+    const left = this.leftShift.isHeld();
+    const right = this.rightShift.isHeld();
+    if (left && !right) this.leftShift.update(dt, this.stepLeft, rate);
+    if (right && !left) this.rightShift.update(dt, this.stepRight, rate);
   }
 
   releaseAll(): void {

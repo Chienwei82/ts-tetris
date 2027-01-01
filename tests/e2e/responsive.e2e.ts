@@ -62,6 +62,8 @@ for (const view of CASES) {
       }
     } else {
       expectInside(await boxOf(page, '#hud-right'), view, '#hud-right');
+      await expect(page.locator('#controls-summary')).toHaveText('Controles');
+      await expect(page.locator('#btn-effects .bb-label')).toBeVisible();
     }
 
     const playShot = testInfo.outputPath(`partida-${view.width}x${view.height}.png`);

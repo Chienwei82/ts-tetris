@@ -60,7 +60,7 @@ export class ViewportManager {
     if (w < 1 || h < 1) return;
     const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), this.maxPixelRatio);
     this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.opts.onChange?.();
