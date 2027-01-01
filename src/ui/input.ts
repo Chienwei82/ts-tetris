@@ -69,7 +69,7 @@ export class InputController {
     // teclado: escribir un nombre no debe mover piezas ni reiniciar la partida.
     const target = e.target;
     if (target instanceof HTMLElement && target.closest('input, select, textarea, [contenteditable="true"]') !== null) return;
-    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'Space') e.preventDefault();
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'ArrowUp' || e.code === 'Space') e.preventDefault();
     const a = this.actions;
     switch (e.code) {
       case 'ArrowLeft':

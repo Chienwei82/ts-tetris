@@ -43,9 +43,8 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
 #hud-left { left: calc(18px + env(safe-area-inset-left, 0px)); transform: rotate(-1deg); }
 #hud-right { right: calc(18px + env(safe-area-inset-right, 0px)); width: 216px; transform: rotate(0.8deg); }
 /* Plegado: el panel se convierte en una píldora compacta para no competir con el tablero. */
-#hud-right:has(#controls-details:not([open])) { width: auto; padding: 9px 14px; }
+#hud-right:has(#controls-details:not([open])) { width: auto; padding: 16px 14px 9px; }
 #hud-right:has(#controls-details:not([open])) summary { margin: 0; }
-#hud-right:has(#controls-details:not([open])) #toast:not(.hidden) { margin-top: 10px; max-width: 240px; }
 .stat { margin-bottom: 12px; }
 .stat label { display: block; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 3px; }
 .stat strong { font-size: 30px; font-variant-numeric: tabular-nums; color: var(--ink); text-shadow: 2px 2px 0 rgba(255,255,255,0.7); }
@@ -65,6 +64,14 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
 #controls-details:not([open]) summary { margin-bottom: 0; }
 #controls-details:not([open]) summary::after { content: ' ▸'; }
 #hud-right ul { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 2.1; }
+/* Avisos flotantes (powerup activo y toasts): fuera de #hud-right para que
+   sigan visibles en móvil y en pantallas estrechas. */
+#hud-alerts {
+  position: fixed; top: calc(148px + env(safe-area-inset-top, 0px));
+  right: calc(18px + env(safe-area-inset-right, 0px));
+  width: 216px; display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none; z-index: 7;
+}
 /* Ajustes avanzados plegados: el inicio prioriza Jugar y el nivel inicial. */
 .advanced-settings { margin: 12px 0 4px; padding-top: 8px; border-top: 1.5px dashed rgba(59, 43, 32, 0.28); text-align: left; }
 .advanced-settings > summary { cursor: pointer; font-size: 12.5px; font-weight: 700; letter-spacing: 1px; color: var(--muted); list-style: none; }
@@ -83,7 +90,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   font-size: 12px; font-weight: 700;
 }
 #toast {
-  margin-top: 12px; padding: 9px 10px; border-radius: 10px; background: var(--yellow);
+  padding: 9px 10px; border-radius: 10px; background: var(--yellow);
   border: 2px solid var(--ink); box-shadow: 3px 4px 0 rgba(var(--shadow), 0.22);
   text-align: center; font-weight: 700; color: var(--ink); transform: rotate(-1.5deg);
 }
@@ -171,7 +178,7 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
 #debris-chip.hidden { display: none; }
 #mutator-chip { display: inline-block; margin-left: 4px; padding: 1px 8px; background: #9fb6c9; color: var(--ink); border: 1.5px solid var(--ink); border-radius: 8px; font-size: 11px; font-weight: 700; box-shadow: 2px 2px 0 rgba(var(--shadow), 0.2); transform: rotate(-1deg); }
 #mutator-chip.hidden { display: none; }
-#chaos-status { margin-top: 10px; padding: 6px 10px; background: var(--red); color: #fff; border: 2px solid var(--ink); border-radius: 10px; font-weight: 700; font-size: 14px; text-align: center; box-shadow: 2px 2px 0 rgba(var(--shadow), 0.3); }
+#chaos-status { padding: 6px 10px; background: var(--red); color: #fff; border: 2px solid var(--ink); border-radius: 10px; font-weight: 700; font-size: 14px; text-align: center; box-shadow: 2px 2px 0 rgba(var(--shadow), 0.3); }
 #chaos-status.hidden { display: none; }
 /* Color por powerup: bomba (rojo), rayo (ámbar) y taladro (cobre). */
 #chaos-status.bomb { background: #c8442f; }
@@ -429,7 +436,16 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
 .help-note { font-size: 11.5px; font-style: italic; margin: 12px 0 0; }
 .help-card .btn-row { margin-top: 16px; }
 .help-card .hint { text-align: center; }
-@media (max-width: 900px) { .panel { width: 150px; padding: 10px; } #hud-right { display: none; } #brand h1 { font-size: 22px; } #gauge-caption { font-size: 9.5px; } }
+@media (max-width: 900px) {
+  .panel { width: 150px; padding: 10px; }
+  #hud-right { display: none; }
+  #hud-alerts {
+    left: 50%; right: auto; top: calc(74px + env(safe-area-inset-top, 0px));
+    transform: translateX(-50%); width: auto; max-width: min(74vw, 300px); align-items: center;
+  }
+  #brand h1 { font-size: 22px; }
+  #gauge-caption { font-size: 9.5px; }
+}
 
 /* ============ Controles táctiles (solo modo móvil/tableta) ============ */
 #touch-controls { position: fixed; inset: 0; z-index: 6; pointer-events: none; }
@@ -483,6 +499,11 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
 
 /* ============ Modo táctil: utilidades en columna vertical a la derecha, solo iconos ============ */
 body.touch #hud-right { display: none; }
+body.touch #hud-alerts {
+  left: 50%; right: auto; top: calc(82px + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%); width: auto; max-width: min(74vw, 300px); align-items: center;
+}
+body.touch #toast, body.touch #chaos-status { padding: 5px 12px; font-size: 12px; }
 body.touch #bottom-bar {
   top: calc(6px + env(safe-area-inset-top, 0px)); bottom: auto;
   left: auto; right: calc(6px + env(safe-area-inset-right, 0px));
@@ -515,8 +536,13 @@ body.touch #bottom-bar .bb-label { display: none; }
   #gauge { width: 100%; height: 9px; }
   #gauge-caption { display: none; }
   #hud-chips { display: flex; align-items: center; gap: 3px; margin-top: 2px; min-height: 15px; overflow: hidden; }
-  #mode-chip, #stage-chip, #debris-chip, #mutator-chip { display: none; }
-  #combo-chip, #danger-chip { margin-left: 0; padding: 0 5px; font-size: 8.5px; line-height: 14px; white-space: nowrap; }
+  #mode-chip, #stage-chip, #debris-chip { display: none; }
+  #mutator-chip, #combo-chip, #danger-chip { margin-left: 0; padding: 0 5px; font-size: 8.5px; line-height: 14px; white-space: nowrap; }
+  #hud-alerts {
+    left: 50%; right: auto; top: calc(82px + env(safe-area-inset-top, 0px));
+    transform: translateX(-50%); width: auto; max-width: min(74vw, 300px); align-items: center;
+  }
+  #toast, #chaos-status { padding: 5px 12px; font-size: 12px; }
   #hud-previews { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
   #hud-previews .stat { margin: 0; }
   #hud-previews .stat label { display: block; font-size: 7px; line-height: 1; letter-spacing: 0.25px; margin: 0 0 1px; }

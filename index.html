@@ -56,21 +56,22 @@
 
     <aside id="hud-right" class="panel">
       <details id="controls-details" open>
-        <summary>Controles móviles</summary>
-        <ul>
-          <li>👆 Arrastra: mover / bajar</li>
-          <li>👆 Toca el tablero: rotar</li>
-          <li><span class="key">◀</span><span class="key">▶</span> mover</li>
-          <li><span class="key">↺</span><span class="key">↻</span> rotar</li>
-          <li><span class="key">⇊</span> caída instantánea</li>
-          <li><span class="key">HOLD</span> reserva</li>
-          <li>❓ ayuda · ⏸ pausa</li>
-          <li>⚙️ cambiar controles</li>
+        <summary id="controls-summary">Controles</summary>
+        <ul id="controls-list">
+          <li><span class="key">←</span><span class="key">→</span> mover · <span class="key">↓</span> bajar</li>
+          <li><span class="key">↑</span><span class="key">X</span><span class="key">Z</span> rotar</li>
+          <li><span class="key">Espacio</span> caída instantánea</li>
+          <li><span class="key">C</span> / <span class="key">Shift</span> reserva</li>
+          <li><span class="key">P</span> pausa · <span class="key">R</span> reinicio</li>
+          <li><span class="key">H</span> ayuda · <span class="key">E</span> efectos · <span class="key">M</span> música</li>
         </ul>
       </details>
+    </aside>
+
+    <div id="hud-alerts" aria-live="polite">
       <div id="chaos-status" class="hidden"></div>
       <div id="toast" class="hidden"></div>
-    </aside>
+    </div>
 
     <div id="overlay">
       <div class="card">
