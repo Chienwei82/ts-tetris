@@ -77,11 +77,12 @@ export class ClearFlash {
     this.mesh.scale.set(1, height, 1);
     this.life = 0; this.active = true; this.mesh.visible = true;
   }
-  update(dt: number): void {
-    if (!this.enabled || !this.active) return;
+  update(dt: number): boolean {
+    if (!this.enabled || !this.active) return false;
     this.life += dt;
     const k = 1 - this.life / this.maxLife;
     (this.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, k) * 0.85;
     if (k <= 0) { this.active = false; this.mesh.visible = false; }
+    return true;
   }
 }

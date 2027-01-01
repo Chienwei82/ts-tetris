@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CAMERA_FOV } from './constants.js';
 
 /** White paper-scrap sprite tinted per-vertex. */
 let confettiTex: THREE.CanvasTexture | null = null;
@@ -23,10 +24,13 @@ function confettiTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let lastPointDpr = 0;
+
 /** gl_PointSize = worldSize * framebufferHeight / (2 tan(fov/2)) / depth. */
-function pointScale(worldSize: number): number {
-  const h = window.innerHeight * Math.min(window.devicePixelRatio || 1, 2);
-  return (worldSize * h) / (2 * Math.tan((40 * Math.PI) / 360));
+function pointScale(worldSize: number, dpr?: number): number {
+  const ratio = dpr ?? (lastPointDpr > 0 ? lastPointDpr : Math.min(window.devicePixelRatio || 1, 2));
+  const h = window.innerHeight * ratio;
+  return (worldSize * h) / (2 * Math.tan((CAMERA_FOV * Math.PI) / 360));
 }
 
 /**
@@ -36,11 +40,17 @@ function pointScale(worldSize: number): number {
 const pointScaleUsers = new Map<THREE.ShaderMaterial, number>();
 
 /** Recomputes `uScale` for every registered sprite material (call on resize). */
-export function refreshPointScales(): void {
+export function refreshPointScales(dpr?: number): void {
+  if (dpr !== undefined && dpr > 0) lastPointDpr = dpr;
   for (const [mat, worldSize] of pointScaleUsers) {
     const u = mat.uniforms['uScale'];
-    if (u) u.value = pointScale(worldSize);
+    if (u) u.value = pointScale(worldSize, dpr);
   }
+}
+
+/** Libera un material del registro global de escalas (evita fugas al destruir). */
+export function unregisterSpriteMaterial(mat: THREE.ShaderMaterial): void {
+  pointScaleUsers.delete(mat);
 }
 
 /**
@@ -170,8 +180,18 @@ export class ParticleSystem {
     this.colorB[to] = this.colorB[from] ?? 0;
     this.phase[to] = this.phase[from] ?? 0;
   }
+  private intensityFactor = 1;
+  /** Escala el número de partículas por ráfaga según la calidad de efectos. */
+  setIntensity(factor: number): void {
+    this.intensityFactor = Math.max(0.2, Math.min(1, factor));
+  }
+  /** true mientras haya chispas/recortes vivos o recién ocultados. */
+  get active(): boolean {
+    return this.count > 0 || this.drawn;
+  }
   burst(origin: THREE.Vector3, colorHex: number, count: number, speed: number, up = 2): void {
-    for (let i = 0; i < count; i++) {
+    const scaled = count <= 1 ? count : Math.max(1, Math.round(count * this.intensityFactor));
+    for (let i = 0; i < scaled; i++) {
       const slot = this.allocSlot();
       const a = Math.random() * Math.PI * 2;
       const r = (0.3 + Math.random() * 0.7) * speed;
@@ -249,6 +269,7 @@ export class AmbientConfetti {
   private mat: THREE.ShaderMaterial;
   private posAttr: THREE.BufferAttribute;
   private n: number;
+  private activeCount: number;
   private speed: Float32Array;
   private phase: Float32Array;
   private x0: number;
@@ -258,6 +279,7 @@ export class AmbientConfetti {
   private t = 0;
   constructor(count: number, box: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }) {
     this.n = count;
+    this.activeCount = count;
     this.x0 = box.x0; this.x1 = box.x1;
     this.y0 = box.y0; this.y1 = box.y1;
     const pos = new Float32Array(count * 3);
@@ -286,12 +308,18 @@ export class AmbientConfetti {
   }
   /** Theme-driven attenuation (dark/stormy stages dim the ambient confetti). */
   setAlpha(a: number): void { setSpriteAlpha(this.mat, a); }
+  /** Escala la cantidad de confeti simulado y dibujado (calidad adaptativa). */
+  setDensity(factor: number): void {
+    const clamped = Math.max(0.1, Math.min(1, factor));
+    this.activeCount = Math.max(1, Math.round(this.n * clamped));
+    this.geo.setDrawRange(0, this.activeCount);
+  }
   update(dt: number): void {
     this.t += dt;
     const a = this.posAttr.array as Float32Array;
     const speed = this.speed;
     const phase = this.phase;
-    for (let i = 0; i < this.n; i++) {
+    for (let i = 0; i < this.activeCount; i++) {
       const ix = i * 3;
       const x = a[ix] ?? 0;
       const y = a[ix + 1] ?? 0;

@@ -30,12 +30,14 @@ test('flujo completo: inicio → jugar → pausa → ayuda → Top → fin de pa
   await expect(page.locator('#score')).not.toHaveText('0');
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1);
 
-  // 3) Pausa con P y reanudación con P.
+  // 3) Pausa con P y reanudación con P (cuenta atrás 3·2·1 antes de volver a caer).
   await page.keyboard.press('KeyP');
   await expect(page.locator('#overlay')).not.toHaveClass(/hidden-overlay/);
   await expect(page.locator('#overlay-title')).toHaveText('PAUSA');
   await page.keyboard.press('KeyP');
   await expect(page.locator('#overlay')).toHaveClass(/hidden-overlay/);
+  await expect(page.locator('#resume-countdown')).not.toHaveClass(/hidden/);
+  await expect(page.locator('#resume-countdown')).toHaveClass(/hidden/, { timeout: 3000 });
 
   // 4) Ayuda con H (pausa el juego) y se cierra con H.
   await page.keyboard.press('KeyH');

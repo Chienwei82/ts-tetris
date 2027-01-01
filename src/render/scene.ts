@@ -114,10 +114,13 @@ function cloudGeometry(): THREE.ShapeGeometry {
   return new THREE.ShapeGeometry(s);
 }
 
+/** Shared geometry and material for background cloud floaters (1 geometry instead of 12). */
+const floaterSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+const floaterMat = new THREE.MeshToonMaterial({ color: 0xfffdf4, gradientMap: toonGradient });
+
 /** Soft paper-cloud floater (replaces the old "?" voxel block). */
 function cloudFloater(): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshToonMaterial({ color: 0xfffdf4, gradientMap: toonGradient });
   const puffs: Array<[number, number, number, number]> = [
     [0, 0, 0, 0.85],
     [-0.9, -0.15, 0.1, 0.6],
@@ -125,13 +128,12 @@ function cloudFloater(): THREE.Group {
     [0.15, 0.55, -0.2, 0.55]
   ];
   for (const [x, y, z, s] of puffs) {
-    const geo = new THREE.SphereGeometry(s, 18, 14);
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(floaterSphereGeo, floaterMat);
     mesh.position.set(x, y, z);
-    const hull = new THREE.Mesh(geo, outlineMaterial());
+    mesh.scale.setScalar(s);
+    const hull = new THREE.Mesh(floaterSphereGeo, outlineMaterial());
     hull.scale.setScalar(1.06);
     mesh.add(hull);
-    mesh.castShadow = true;
     g.add(mesh);
   }
   return g;

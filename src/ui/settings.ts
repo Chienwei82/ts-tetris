@@ -15,12 +15,23 @@ const PATTERNS_KEY = 'tetris-3d:piece-patterns';
 const DAS_TIMING_KEY = 'tetris-3d:das-arr';
 const CONTRAST_KEY = 'tetris-3d:high-contrast';
 const UI_SCALE_KEY = 'tetris-3d:ui-scale';
+const HELP_SEEN_KEY = 'tetris-3d:help-seen';
+const HAPTICS_KEY = 'tetris-3d:haptics';
 
 /** Modo de control elegido por el usuario: teclado/ratón o táctil. */
 export type ControlMode = 'desktop' | 'touch';
 
+let reducedMotionQuery: MediaQueryList | null = null;
+let reducedMotionCached = false;
+
 export function prefersReducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  if (reducedMotionQuery === null) {
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotionCached = reducedMotionQuery.matches;
+    reducedMotionQuery.addEventListener?.('change', (e) => { reducedMotionCached = e.matches; });
+  }
+  return reducedMotionCached;
 }
 
 /** Stored background-effects preference; defaults to off when the OS asks for reduced motion. */
@@ -189,4 +200,27 @@ export function loadDasTiming(): DasTiming {
 }
 export function saveDasTiming(timing: DasTiming): void {
   try { window.localStorage.setItem(DAS_TIMING_KEY, serializeDasTiming(timing)); } catch { /* ignore */ }
+}
+
+/** Indica si el usuario ya cerró la ayuda inicial al menos una vez. */
+export function loadHelpSeen(): boolean {
+  try {
+    return window.localStorage.getItem(HELP_SEEN_KEY) === '1';
+  } catch { return false; }
+}
+export function saveHelpSeen(seen: boolean): void {
+  try { window.localStorage.setItem(HELP_SEEN_KEY, seen ? '1' : '0'); } catch { /* ignore */ }
+}
+
+/** Vibración háptica en controles táctiles; por defecto activa salvo movimiento reducido. */
+export function loadHapticsEnabled(): boolean {
+  try {
+    const v = window.localStorage.getItem(HAPTICS_KEY);
+    if (v === '1') return true;
+    if (v === '0') return false;
+  } catch { /* storage unavailable */ }
+  return !prefersReducedMotion();
+}
+export function saveHapticsEnabled(on: boolean): void {
+  try { window.localStorage.setItem(HAPTICS_KEY, on ? '1' : '0'); } catch { /* ignore */ }
 }

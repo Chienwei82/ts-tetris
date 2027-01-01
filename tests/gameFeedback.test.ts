@@ -11,6 +11,7 @@ import type { Stage } from '../src/render/stage.js';
 import type { DebrisSystem } from '../src/render/fx/debrisSystem.js';
 import type { IntensityTracker } from '../src/audio/intensityTracker.js';
 import type { MusicDirector } from '../src/audio/musicDirector.js';
+import type { Haptics } from '../src/platform/haptics.js';
 
 /**
  * El controlador de feedback no toca DOM ni three.js: se prueba con dobles y
@@ -18,6 +19,7 @@ import type { MusicDirector } from '../src/audio/musicDirector.js';
  */
 function setup(flags: { effectsOn?: boolean; debrisOn?: boolean; motion?: boolean } = {}) {
   const sound = { play: vi.fn() };
+  const haptics = { trigger: vi.fn((_event: string) => true) };
   const hud = { pulseScore: vi.fn(), setCombo: vi.fn(), levelBanner: vi.fn(), setStageChip: vi.fn() };
   const board = {
     particles: { burst: vi.fn() },
@@ -45,6 +47,7 @@ function setup(flags: { effectsOn?: boolean; debrisOn?: boolean; motion?: boolea
     bufferedInput: new BufferedInput(),
     hud: hud as unknown as HUD,
     sound: sound as unknown as SoundFX,
+    haptics: haptics as unknown as Haptics,
     board: board as unknown as BoardRenderer,
     chaosFx: chaosFx as unknown as ChaosFx,
     stage: stage as unknown as Stage,
@@ -59,7 +62,7 @@ function setup(flags: { effectsOn?: boolean; debrisOn?: boolean; motion?: boolea
     },
     hooks,
   };
-  return { feedback: new GameFeedback(deps), sound, hud, board, chaosFx, stage, debris, intensity, music, fx, hooks };
+  return { feedback: new GameFeedback(deps), sound, haptics, hud, board, chaosFx, stage, debris, intensity, music, fx, hooks };
 }
 
 describe('GameFeedback', () => {
@@ -146,7 +149,23 @@ describe('GameFeedback', () => {
     const f = setup();
     f.feedback.handle({ type: 'gameover', scoreGained: 1200, reason: 'blockout' });
     expect(f.sound.play).toHaveBeenCalledWith('gameover');
+    expect(f.haptics.trigger).toHaveBeenCalledWith('gameover');
     expect(f.music.resolveEnding).toHaveBeenCalledTimes(1);
     expect(f.hooks.gameOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('dispara pulsos hápticos diferenciados para rotación, caída instantánea y clear/tetris', () => {
+    const f = setup();
+    f.feedback.handle({ type: 'rotate' });
+    f.feedback.handle({ type: 'harddrop', cells: [{ x: 4, y: 0 }], distance: 12 });
+    f.feedback.handle({
+      type: 'clear', lines: 1, clearType: 'single', rows: [0], cells: [],
+      scoreGained: 100, level: 1, comboCount: 0, tSpin: 'none', b2b: 0, perfectClear: false,
+    });
+    f.feedback.handle({
+      type: 'clear', lines: 4, clearType: 'tetris', rows: [0, 1, 2, 3], cells: [],
+      scoreGained: 800, level: 1, comboCount: 0, tSpin: 'none', b2b: 1, perfectClear: false,
+    });
+    expect(f.haptics.trigger.mock.calls.map((c) => c[0])).toEqual(['rotate', 'harddrop', 'clear', 'tetris']);
   });
 });

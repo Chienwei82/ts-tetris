@@ -256,25 +256,27 @@ export class BoardRenderer {
     return tex;
   }
 
-  /** Sprite reciclado: el material (opacidad) siempre es exclusivo de este texto. */
+  /** Sprite reciclado: reutiliza el material propio del pool cambiando solo mapa y opacidad. */
   private takeClearTextSprite(tex: THREE.CanvasTexture): THREE.Sprite {
-    const sprite = this.clearTextPool.pop() ?? new THREE.Sprite();
-    const previous = sprite.material;
-    if (previous instanceof THREE.SpriteMaterial) previous.dispose();
-    sprite.material = new THREE.SpriteMaterial({
+    const pooled = this.clearTextPool.pop();
+    if (pooled) {
+      const mat = pooled.material as THREE.SpriteMaterial;
+      mat.map = tex;
+      mat.opacity = 1;
+      mat.needsUpdate = true;
+      return pooled;
+    }
+    return new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
       depthWrite: false,
       fog: false,
-    });
-    return sprite;
+    }));
   }
 
   private releaseClearTextSprite(sprite: THREE.Sprite): void {
     this.group.remove(sprite);
     sprite.visible = false;
-    const mat = sprite.material;
-    if (mat instanceof THREE.SpriteMaterial) mat.dispose();
     this.clearTextPool.push(sprite);
   }
 
@@ -351,8 +353,10 @@ export class BoardRenderer {
     const col = key % COLS;
     const row = Math.floor(key / COLS);
     const p = cellToWorld(col, row);
-    this.particles.burst(new THREE.Vector3(p.x, p.y, 0.7), 0xdcefff, 7, 2.6, 2.4);
-    this.particles.burst(new THREE.Vector3(p.x, p.y - 0.2, 0.6), 0x8fc6ef, 4, 1.8, 1.6);
+    scratchPos.set(p.x, p.y, 0.7);
+    this.particles.burst(scratchPos, 0xdcefff, 7, 2.6, 2.4);
+    scratchPos.set(p.x, p.y - 0.2, 0.6);
+    this.particles.burst(scratchPos, 0x8fc6ef, 4, 1.8, 1.6);
   }
 
   /** Rellena un `InstancedMesh` con las celdas de un `Set` (clave = col + fila·COLS). */
@@ -879,7 +883,8 @@ export class BoardRenderer {
       g.position.set(p.x, p.y, 0.4);
       this.group.add(g);
       this.lockAnims.push({ mesh: g, t: 0, row: c.y });
-      this.particles.burst(new THREE.Vector3(p.x, p.y, 0.5), PIECE_COLORS[kind], 6, 1.6, 1.2);
+      scratchPos.set(p.x, p.y, 0.5);
+      this.particles.burst(scratchPos, PIECE_COLORS[kind], 6, 1.6, 1.2);
     }
     this.shadowDirty = true;
   }
@@ -959,7 +964,8 @@ export class BoardRenderer {
         for (const m of meshes) {
           const kind = m.userData.kind as PieceKind | 'X' | undefined;
           const hex = kind === 'X' ? JUNK_COLOR : kind ? PIECE_COLORS[kind] : 0xffffff;
-          this.particles.burst(new THREE.Vector3(m.position.x, m.position.y, 0.6), hex, 7, 3.2, 3.4);
+          scratchPos.set(m.position.x, m.position.y, 0.6);
+          this.particles.burst(scratchPos, hex, 7, 3.2, 3.4);
         }
       }
     }
@@ -1024,9 +1030,10 @@ export class BoardRenderer {
       });
     }
   }
-  /** Advances animations; returns true when shadow-casting geometry moved. */
-  update(dt: number): boolean {
-    let moved = this.shadowDirty;
+  /** Advances animations; separates shadow-caster motion from visual-only updates. */
+  update(dt: number): { shadow: boolean; visual: boolean } {
+    let shadow = this.shadowDirty;
+    let visual = shadow;
     this.shadowDirty = false;
     // Hit-stop: la puesta en escena se congela; la pieza, el motor y los
     // controles siguen con `dt` normal.
@@ -1048,17 +1055,18 @@ export class BoardRenderer {
         s.mesh.position.set(s.x, s.y, 0.15);
         if (!isSettled(s, t.x, t.y)) {
           gliding = true;
-          moved = true; // el bloque viaja: la sombra debe actualizarse
+          shadow = true; // el bloque viaja: la sombra debe actualizarse
+          visual = true;
         } else {
           s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0;
           s.mesh.position.set(t.x, t.y, 0.15);
           // El snap final también mueve geometría con sombra (una vez).
-          if (px !== t.x || py !== t.y) moved = true;
+          if (px !== t.x || py !== t.y) { shadow = true; visual = true; }
         }
       }
       this.activeGliding = gliding;
     }
-    // Fantasma: mismos muelles, algo más rígidos (sigue a la pieza de cerca).
+    // Fantasma: mismos muelles, algo más rígidos (NO proyecta sombra).
     if (this.ghostSprings.length > 0) {
       const stiffness = GHOST_STIFFNESS;
       const damping = criticalDamping(stiffness);
@@ -1067,15 +1075,20 @@ export class BoardRenderer {
         const s = this.ghostSprings[i];
         const t = this.ghostTargets[i];
         if (!s || !t) continue;
+        const px = s.x; const py = s.y;
         stepSpring(s, t.x, t.y, dt, stiffness, damping);
         s.mesh.position.set(s.x, s.y, -0.05);
-        if (!isSettled(s, t.x, t.y)) gliding = true;
-        else { s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0; s.mesh.position.set(t.x, t.y, -0.05); }
+        if (!isSettled(s, t.x, t.y)) {
+          gliding = true;
+          visual = true;
+        } else {
+          s.x = t.x; s.y = t.y; s.vx = 0; s.vy = 0; s.mesh.position.set(t.x, t.y, -0.05);
+          if (px !== t.x || py !== t.y) visual = true;
+        }
       }
       this.ghostGliding = gliding;
-      if (gliding) moved = true;
     }
-    if (this.lockAnims.length > 0) moved = true;
+    if (this.lockAnims.length > 0) { shadow = true; visual = true; }
     for (let i = this.lockAnims.length - 1; i >= 0; i--) {
       const a = this.lockAnims[i];
       if (!a) continue;
@@ -1085,7 +1098,7 @@ export class BoardRenderer {
       a.mesh.scale.setScalar(1 + 0.25 * Math.sin(k * Math.PI));
       if (k >= 1) { this.group.remove(a.mesh); this.pullFree.push(a.mesh); a.mesh.visible = false; this.lockAnims.splice(i, 1); }
     }
-    if (this.clearingRows.size > 0) moved = true;
+    if (this.clearingRows.size > 0) { shadow = true; visual = true; }
     for (const [r, c] of this.clearingRows) {
       // Barrido por filas: las de abajo arrancan antes y la limpieza se lee.
       if (c.delay > 0) {
@@ -1106,9 +1119,9 @@ export class BoardRenderer {
         this.clearingRows.delete(r);
       }
     }
-    // Textos flotantes de bonificación: ascienden, hacen pop inicial y se desvanecen.
+    // Textos flotantes de bonificación (sprites sin sombra): ascienden y se desvanecen.
     if (this.clearTexts.length > 0) {
-      moved = true;
+      visual = true;
       let alive = 0;
       for (let i = 0; i < this.clearTexts.length; i++) {
         const t = this.clearTexts[i];
@@ -1172,27 +1185,30 @@ export class BoardRenderer {
           const col = k % COLS;
           const row = Math.floor(k / COLS);
           const p = cellToWorld(col, row);
-          this.particles.burst(new THREE.Vector3(p.x, p.y + 0.3, 0.7), 0xdcefff, 6, 2.4, 2.2);
+          scratchPos.set(p.x, p.y + 0.3, 0.7);
+          this.particles.burst(scratchPos, 0xdcefff, 6, 2.4, 2.2);
         } else {
           this.hailFall.set(k, nt);
         }
       }
       this.rebuildHail();
-      moved = true;
+      shadow = true;
+      visual = true;
     }
     if (this.hailState.size > 0) {
       const hmat = this.hailIMesh.material as THREE.MeshToonMaterial;
       hmat.emissiveIntensity = 0.16 + 0.16 * (0.5 + 0.5 * Math.sin(this.fxClock * 3));
     }
+    if (this.particles.active) visual = true;
     this.particles.update(dt);
-    return moved;
+    return { shadow, visual };
   }
   get busyClearing(): boolean { return this.clearingRows.size > 0; }
   /** Animaciones de deslizamiento activas: la app fuerza un render aunque no haya cambio lógico. */
   get animating(): boolean {
     return this.activeGliding || this.ghostGliding || this.guideOn || this.hailFall.size > 0 || this.hailState.size > 0
       || (this.specialIcon?.visible ?? false) || (this.ghostSpecial?.visible ?? false)
-      || this.clearTexts.length > 0 || (this.dangerLevel !== 'safe' && this.dangerPulse);
+      || this.clearTexts.length > 0 || this.particles.active || (this.dangerLevel !== 'safe' && this.dangerPulse);
   }
   reset(): void {
     const recycle = (g: THREE.Group): void => {
