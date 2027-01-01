@@ -15,6 +15,10 @@ import type { MusicDirector } from '../audio/musicDirector.js';
 import type { FeedbackPriority } from '../ui/feedbackDirector.js';
 import { clearSummary } from '../ui/clearSummary.js';
 import { bannerStageForLevel } from '../ui/levelBannerTheme.js';
+import type { Haptics } from '../platform/haptics.js';
+
+/** Vector reutilizable para evitar asignaciones por partícula en eventos de juego. */
+const burstOrigin = new THREE.Vector3();
 
 /** Presupuestos de presentación compartidos (cámara, destellos y avisos). */
 export interface FeedbackFx {
@@ -29,6 +33,7 @@ export interface GameFeedbackDeps {
   bufferedInput: BufferedInput;
   hud: HUD;
   sound: SoundFX;
+  haptics?: Haptics;
   board: BoardRenderer;
   chaosFx: ChaosFx;
   stage: Stage;
@@ -75,20 +80,21 @@ export class GameFeedback {
   }
 
   handle(e: GameEvent): void {
-    const { hud, sound, board, chaosFx, stage, debris, intensity, music, bufferedInput, fx, flags, hooks } = this.d;
+    const { hud, sound, haptics, board, chaosFx, stage, debris, intensity, music, bufferedInput, fx, flags, hooks } = this.d;
     const engine = this.d.engine();
     const kind = engine.active?.kind ?? 'T';
     const hex = PIECE_COLORS[kind];
     switch (e.type) {
       case 'move': sound.play('move'); break;
-      case 'rotate': sound.play('rotate'); break;
-      case 'hold': sound.play('hold'); break;
+      case 'rotate': sound.play('rotate'); haptics?.trigger('rotate'); break;
+      case 'hold': sound.play('hold'); haptics?.trigger('hold'); break;
       case 'spawn':
         // Una pulsación rechazada justo antes del lock se aplica a la pieza nueva.
         if (bufferedInput.onSpawn(engine, performance.now())) hooks.refreshedPreviews();
         break;
       case 'bomb': {
         sound.play('explosion');
+        haptics?.trigger('bomb');
         fx.addShake(1);
         intensity.event('harddrop');
         const cells = e.cells;
@@ -105,8 +111,9 @@ export class GameFeedback {
         }
         for (const c of cells) {
           const q = cellToWorld(c.x, c.y);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xffb03a, 9, 3.6, 3.8);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xe04e39, 5, 2.8, 3.0);
+          burstOrigin.set(q.x, q.y, 0.7);
+          board.particles.burst(burstOrigin, 0xffb03a, 9, 3.6, 3.8);
+          board.particles.burst(burstOrigin, 0xe04e39, 5, 2.8, 3.0);
         }
         fx.announce('critical', e.linesCleared > 0
           ? '💣 BOOM — ' + e.linesCleared + ' filas · +' + e.scoreGained
@@ -122,6 +129,7 @@ export class GameFeedback {
       }
       case 'bolt': {
         sound.play('thunder');
+        haptics?.trigger('clear');
         fx.addShake(0.6);
         const cells = e.cells;
         if (cells.length > 0) {
@@ -131,7 +139,8 @@ export class GameFeedback {
           stage.flashLightning();
           for (const c of cells) {
             const q = cellToWorld(c.x, c.y);
-            board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xffd23f, 8, 3.0, 3.2);
+            burstOrigin.set(q.x, q.y, 0.7);
+            board.particles.burst(burstOrigin, 0xffd23f, 8, 3.0, 3.2);
           }
         }
         fx.announce('critical', '⚡ Rayo — ' + cells.length + ' bloques rotos', 1700);
@@ -139,6 +148,7 @@ export class GameFeedback {
       }
       case 'drill': {
         sound.play('lock');
+        haptics?.trigger('harddrop');
         fx.addShake(0.35);
         const cells = e.cells;
         let sx = 0;
@@ -147,7 +157,8 @@ export class GameFeedback {
           sx += c.x;
           sy += c.y;
           const q = cellToWorld(c.x, c.y);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0x9aa7ff, 10, 3.2, 3.2);
+          burstOrigin.set(q.x, q.y, 0.7);
+          board.particles.burst(burstOrigin, 0x9aa7ff, 10, 3.2, 3.2);
         }
         if (cells.length > 0) {
           // Onda de polvo donde la broca muerde el montón.
@@ -166,8 +177,10 @@ export class GameFeedback {
         for (const c of cells) {
           sx += c.x; sy += c.y;
           const q = cellToWorld(c.x, c.y);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), JUNK_COLOR, 9, 2.8, 2.4);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.6), 0x6f6252, 4, 1.8, 1.4);
+          burstOrigin.set(q.x, q.y, 0.7);
+          board.particles.burst(burstOrigin, JUNK_COLOR, 9, 2.8, 2.4);
+          burstOrigin.set(q.x, q.y, 0.6);
+          board.particles.burst(burstOrigin, 0x6f6252, 4, 1.8, 1.4);
         }
         if (cells.length > 0) {
           const center = cellToWorld(sx / cells.length, sy / cells.length);
@@ -188,13 +201,15 @@ export class GameFeedback {
         chaosFx.drillStrike(column);
         for (const c of cells) {
           const q = cellToWorld(c.x, c.y);
-          board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xe4573f, 10, 3.4, 3.6);
+          burstOrigin.set(q.x, q.y, 0.7);
+          board.particles.burst(burstOrigin, 0xe4573f, 10, 3.4, 3.6);
         }
         fx.announce('critical', '🔥 Roca roja — columna ' + (column + 1) + ' en desventaja', 1800);
         break;
       }
       case 'harddrop': {
         sound.play('harddrop');
+        haptics?.trigger('harddrop');
         intensity.event('harddrop');
         const cells = e.cells;
         const distance = e.distance;
@@ -212,7 +227,8 @@ export class GameFeedback {
           for (const x of columns) {
             for (let y = bottom + 2; y <= trailEnd; y += 2) {
               const p = cellToWorld(x, y);
-              board.particles.burst(new THREE.Vector3(p.x, p.y, 0.35), hex, 1, 0.8, 0.55);
+              burstOrigin.set(p.x, p.y, 0.35);
+              board.particles.burst(burstOrigin, hex, 1, 0.8, 0.55);
             }
           }
           const impact = cellToWorld(COLS / 2 - 0.5, bottom);
@@ -243,6 +259,7 @@ export class GameFeedback {
         // sonido (sí conserva partículas, barrrido, flash y escombros).
         const fromBomb = e.source === 'bomb';
         const big = tSpin !== 'none' || perfectClear || comboCount >= 2 || b2b >= 2;
+        if (!fromBomb) haptics?.trigger(n >= 4 || tSpin !== 'none' || perfectClear ? 'tetris' : 'clear');
         intensity.event(n >= 4 || tSpin !== 'none' ? 'tetris' : 'clear');
         hud.pulseScore();
         hud.setCombo(comboCount);
@@ -257,13 +274,16 @@ export class GameFeedback {
           const cx = COLS / 2 - 0.5;
           const cy = Math.min(...rows) + rows.length / 2 - 0.5;
           const p = cellToWorld(cx, cy);
-          board.particles.burst(new THREE.Vector3(p.x, p.y, 1.0), ctColor, 8 + n * 4, 3.4, 3.8);
+          burstOrigin.set(p.x, p.y, 1.0);
+          board.particles.burst(burstOrigin, ctColor, 8 + n * 4, 3.4, 3.8);
           if (clearType === 'tetris' || tSpin !== 'none') {
-            board.particles.burst(new THREE.Vector3(p.x, p.y, 1.2), 0xffffff, 20, 5.0, 5.0);
+            burstOrigin.set(p.x, p.y, 1.2);
+            board.particles.burst(burstOrigin, 0xffffff, 20, 5.0, 5.0);
           }
           if (comboCount >= 2) {
             // La racha comparte espacio con el clear, no añade otro toast.
-            board.particles.burst(new THREE.Vector3(p.x, p.y, 1.1), 0xffcb3d, Math.min(24, 8 + comboCount * 2), 4.4, 4.2);
+            burstOrigin.set(p.x, p.y, 1.1);
+            board.particles.burst(burstOrigin, 0xffcb3d, Math.min(24, 8 + comboCount * 2), 4.4, 4.2);
           }
         }
         if (!fromBomb) {
@@ -308,7 +328,8 @@ export class GameFeedback {
             // Polvo de papel en cada fila: se lee de dónde salen los escombros.
             for (const r of rows) {
               const q = cellToWorld(4.5, r);
-              board.particles.burst(new THREE.Vector3(q.x, q.y, 0.7), 0xf4e8cf, 12, 3.0, 2.0);
+              burstOrigin.set(q.x, q.y, 0.7);
+              board.particles.burst(burstOrigin, 0xf4e8cf, 12, 3.0, 2.0);
               chaosFx.impact(q.x, q.y, 0xd8c7a6);
             }
           }
@@ -318,6 +339,7 @@ export class GameFeedback {
       case 'tspin': {
         // T-spin sin líneas: puntúa por sí solo y se anuncia como logro.
         sound.play('tspin');
+        haptics?.trigger('clear');
         fx.addShake(0.28);
         intensity.event('combo');
         hud.pulseScore();
@@ -349,6 +371,7 @@ export class GameFeedback {
       }
       case 'gameover':
         sound.play('gameover');
+        haptics?.trigger('gameover');
         music.resolveEnding();
         fx.addShake(0.6);
         bufferedInput.clear();

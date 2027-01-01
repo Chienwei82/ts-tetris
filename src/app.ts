@@ -14,13 +14,13 @@ import { DebrisSystem } from './render/fx/debrisSystem.js';
 import { ChaosFx } from './render/fx/chaosFx.js';
 import { createFxRandom } from './render/fx/fxRandom.js';
 import type { MutatorId } from './game/mutators/types.js';
-import { isFxQuality } from './render/fx/fxQuality.js';
+import { fxProfileFor, isFxQuality } from './render/fx/fxQuality.js';
 import type { FxQuality } from './render/fx/fxQuality.js';
 import { frameBandsFor, frameFor } from './render/framing.js';
 import type { Frame } from './render/framing.js';
 import { refreshPointScales } from './render/particles.js';
 import { createScene } from './render/scene.js';
-import type { SceneOptions } from './render/scene.js';
+import type { SceneOptions, SceneParts } from './render/scene.js';
 import { createStage } from './render/stage.js';
 import { THEMES } from './render/themes.js';
 import { ScenarioManager } from './render/scenarios/scenarioManager.js';
@@ -34,6 +34,7 @@ import { GENRE_META } from './audio/genreProfiles.js';
 import { normalizeGenre } from './audio/genreRegistry.js';
 import { detectDevice } from './platform/device.js';
 import { FrameLimiter } from './platform/frameLimiter.js';
+import { Haptics } from './platform/haptics.js';
 import { ViewportManager } from './platform/viewport.js';
 import { platformFromControlMode, platformLabel } from './platform/platform.js';
 import type { GamePlatform } from './platform/platform.js';
@@ -45,7 +46,7 @@ import { HUD } from './ui/hud.js';
 import { trapFocus } from './ui/focusTrap.js';
 import type { FocusTrap } from './ui/focusTrap.js';
 import { drawHold, drawNext, drawPieceIcon } from './ui/preview.js';
-import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, loadHighContrast, loadUiScale, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming, saveHighContrast, saveUiScale } from './ui/settings.js';
+import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, loadHighContrast, loadUiScale, loadHelpSeen, loadHapticsEnabled, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming, saveHighContrast, saveUiScale, saveHelpSeen, saveHapticsEnabled } from './ui/settings.js';
 import type { UiScale } from './ui/settings.js';
 import { FeedbackDirector } from './ui/feedbackDirector.js';
 import type { FeedbackPriority } from './ui/feedbackDirector.js';
@@ -64,6 +65,7 @@ import { initAnalytics } from './analytics.js';
 import { byId } from './app/dom.js';
 import { GameFeedback } from './app/gameFeedback.js';
 import { GameLoop } from './app/gameLoop.js';
+import { ResumeCountdown } from './app/resumeCountdown.js';
 import { RunController } from './app/runController.js';
 import { ScoreSubmitForm } from './app/scoreSubmit.js';
 import type { RunSnapshot } from './app/scoreSubmit.js';
@@ -74,6 +76,7 @@ import { RESTART_CONFIRM_WINDOW_MS, restartDecision } from './ui/restartGuard.js
 
 const HUD_REFRESH_SECONDS = 0.08;
 const MUSIC_INTENSITY_INTERVAL = 0.1;
+const debrisBurstOrigin = new THREE.Vector3();
 
 function fmtClock(seconds: number): string {
   const t = Math.max(0, Math.floor(seconds));
@@ -91,12 +94,15 @@ export class GameApp {
   private readonly holdCanvas: HTMLCanvasElement;
   private readonly hud: HUD;
   private readonly sound: SoundFX;
+  private readonly haptics: Haptics;
   private readonly music: MusicDirector;
   private readonly intensity: IntensityTracker;
   private readonly device: ReturnType<typeof detectDevice>;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly sceneParts: SceneParts;
+  private readonly viewport: ViewportManager;
   private readonly board: BoardRenderer;
   private readonly flash: ClearFlash;
   private readonly shake: CameraShake;
@@ -114,11 +120,13 @@ export class GameApp {
   private readonly btnMusicLabel = this.btnMusic.querySelector('.bb-label');
   private readonly helpOverlay = byId<HTMLDivElement>('help-overlay');
   private readonly helpCloseBtn = byId<HTMLButtonElement>('btn-help-close');
+  private readonly countdownEl = byId<HTMLDivElement>('resume-countdown');
   private readonly controlsDetails = document.getElementById('controls-details');
   private readonly modeRadios = document.querySelectorAll<HTMLInputElement>('input[name="game-mode"]');
   private readonly levelRange = byId<HTMLInputElement>('level-range');
   private readonly levelRangeOut = byId<HTMLOutputElement>('level-range-out');
   private readonly feedback = new FeedbackDirector();
+  private readonly countdown = new ResumeCountdown();
 
   private gameMode: GameMode;
   private chaosSeed: number;
@@ -129,6 +137,7 @@ export class GameApp {
   private effectsOn = true;
   private shakeOn = true;
   private flashOn = true;
+  private hapticsOn = true;
   private patternsOn = false;
   private musicOn = true;
   private musicGenre: GenreId;
@@ -157,6 +166,8 @@ export class GameApp {
   private lastSpecialV = -1;
   private hudAcc = 0;
   private musicAcc = 0;
+  private shadowMinIntervalMs = 0;
+  private lastShadowUpdateAt = -Infinity;
   private needsRender = true;
 
   private readonly timer: THREE.Timer;
@@ -206,6 +217,12 @@ export class GameApp {
     this.gameMode = 'classic';
     this.chaosSeed = randomSeed();
     this.sound = new SoundFX();
+    this.hapticsOn = loadHapticsEnabled();
+    this.haptics = new Haptics({
+      enabled: this.hapticsOn,
+      touchActive: false,
+      reducedMotion: prefersReducedMotion,
+    });
 
     const initialGenre = normalizeGenre(loadMusicGenre());
     this.musicGenre = initialGenre;
@@ -218,10 +235,11 @@ export class GameApp {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this.sceneParts = parts;
 
-    new ViewportManager(renderer, camera, this.canvas, {
+    this.viewport = new ViewportManager(renderer, camera, this.canvas, {
       onChange: () => {
-        refreshPointScales();
+        refreshPointScales(this.renderer.getPixelRatio());
         this.onViewportChange();
       },
     });
@@ -242,6 +260,7 @@ export class GameApp {
     this.debris = new DebrisSystem(scene, { quality: this.fxQuality });
     // Calidad adaptativa (C3): solo puede bajar desde la elegida, con histéresis.
     this.adaptive = new AdaptiveQuality({ max: this.fxQuality });
+    this.applyFxQuality(this.fxQuality);
 
     this.chaosLightningOn = loadChaosLightning();
     this.chaosHailOn = loadChaosHail();
@@ -281,6 +300,7 @@ export class GameApp {
       bufferedInput: this.bufferedInput,
       hud: this.hud,
       sound: this.sound,
+      haptics: this.haptics,
       board: this.board,
       chaosFx: this.chaosFx,
       stage: this.stage,
@@ -357,7 +377,9 @@ export class GameApp {
       profile: this.device,
       onChoose: (mode) => {
         this.input.setMode(mode);
-        document.body.classList.toggle('touch', mode === 'touch');
+        const isTouch = mode === 'touch';
+        document.body.classList.toggle('touch', isTouch);
+        this.haptics.setTouchActive(isTouch);
         this.frameKey = '';
         this.needsRender = true;
       },
@@ -400,6 +422,7 @@ export class GameApp {
     this.setupDasControls();
     this.setupAudioUnlock();
     this.setupVisibilityChange();
+    this.setupWebGLContextLoss();
     this.setupConnectivity();
 
     this.applyEffects(loadEffectsEnabled(), true, false);
@@ -409,7 +432,7 @@ export class GameApp {
     this.applyUiScale(loadUiScale(), false);
 
     this.showStart();
-    this.toggleHelp();
+    if (!loadHelpSeen()) this.toggleHelp();
     this.refreshLevelOut();
     this.hud.setStats(0, 1, 0);
     void this.refreshLeaderboardAvailability();
@@ -422,6 +445,7 @@ export class GameApp {
     const chaosHailCheck = byId<HTMLInputElement>('chaos-hail');
     const cameraShakeCheck = byId<HTMLInputElement>('camera-shake');
     const clearFlashCheck = byId<HTMLInputElement>('clear-flash');
+    const hapticsCheck = byId<HTMLInputElement>('haptics-enabled');
     const piecePatternsCheck = byId<HTMLInputElement>('piece-patterns');
     const fxQualitySelect = byId<HTMLSelectElement>('fx-quality');
     const highContrastCheck = byId<HTMLInputElement>('high-contrast');
@@ -431,6 +455,7 @@ export class GameApp {
     chaosHailCheck.checked = this.chaosHailOn;
     cameraShakeCheck.checked = this.shakeOn;
     clearFlashCheck.checked = this.flashOn;
+    hapticsCheck.checked = this.hapticsOn;
     piecePatternsCheck.checked = this.patternsOn;
     fxQualitySelect.value = this.fxQuality;
     highContrastCheck.checked = this.highContrast;
@@ -454,6 +479,11 @@ export class GameApp {
       this.flash.setEnabled(this.flashOn);
       saveFlashEnabled(this.flashOn);
     });
+    hapticsCheck.addEventListener('change', () => {
+      this.hapticsOn = hapticsCheck.checked;
+      this.haptics.setEnabled(this.hapticsOn);
+      saveHapticsEnabled(this.hapticsOn);
+    });
     piecePatternsCheck.addEventListener('change', () => {
       this.patternsOn = piecePatternsCheck.checked;
       setPiecePatterns(this.patternsOn);
@@ -473,7 +503,7 @@ export class GameApp {
       saveFxQuality(value);
       // La elección manual es el nuevo techo de la calidad adaptativa (C3).
       this.adaptive.setCeiling(value);
-      this.debris.setQuality(value);
+      this.applyFxQuality(value);
     });
     highContrastCheck.addEventListener('change', () => {
       this.applyContrast(highContrastCheck.checked);
@@ -500,6 +530,15 @@ export class GameApp {
       onStep: (rawDt, now) => this.step(rawDt, now),
     });
     this.loop.start();
+  }
+
+  /** Aplica un escalón de calidad a escombros, partículas, confeti y cadencia de sombras. */
+  private applyFxQuality(quality: FxQuality): void {
+    const profile = fxProfileFor(quality);
+    this.debris.setQuality(quality);
+    this.board.particles.setIntensity(profile.particleScale);
+    this.sceneParts.confetti.setDensity(profile.confettiDensity);
+    this.shadowMinIntervalMs = profile.shadowMinIntervalMs;
   }
 
   /** Alto contraste (C1): HUD reforzado y hoja del tablero opaca. */
@@ -544,14 +583,8 @@ export class GameApp {
     const scoreForm = byId<HTMLFormElement>('score-submit');
 
     const openScoreboard = (): void => {
-      if (this.engine.phase === 'playing') {
-        this.engine.pause();
-        this.input.releaseAll();
-        this.bufferedInput.clear();
-        this.overlayView = 'pause';
-        this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
-        this.syncMusicPause();
-        this.syncLeaderboardWarning();
+      if (this.engine.phase === 'playing' || this.countdown.active) {
+        this.pauseRun(false);
       }
       const inRun = this.engine.phase === 'gameover';
       this.scoreboard.openAt(
@@ -577,11 +610,8 @@ export class GameApp {
     btnMode.addEventListener('click', () => {
       btnMode.blur();
       this.sound.unlock();
-      if (this.engine.phase === 'playing') {
-        this.engine.pause();
-        this.input.releaseAll();
-        this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
-        this.syncMusicPause();
+      if (this.engine.phase === 'playing' || this.countdown.active) {
+        this.pauseRun(false);
       }
       this.modeSelect.show();
     });
@@ -641,12 +671,31 @@ export class GameApp {
   private setupVisibilityChange(): void {
     document.addEventListener('visibilitychange', () => {
       this.music.setHidden(document.hidden);
-      // Al volver de una pestaña oculta no debe contarse ese hueco como juego.
+      // Al cambiar de pestaña/app se pausa la partida activa para no perder
+      // piezas al volver (llamada, notificación o cambio de ventana).
       if (document.hidden) {
         this.run.noteHidden();
         this.bufferedInput.clear();
         this.loop.resetAccumulator();
+        if ((this.engine.phase === 'playing' || this.countdown.active) && !this.helpOpen) {
+          this.pauseRun(false);
+        }
       }
+    });
+  }
+
+  /** Protege la partida si el navegador móvil libera el contexto WebGL en segundo plano. */
+  private setupWebGLContextLoss(): void {
+    this.canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      if ((this.engine.phase === 'playing' || this.countdown.active) && !this.helpOpen) {
+        this.pauseRun(false);
+      }
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.viewport.apply();
+      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+      this.needsRender = true;
     });
   }
 
@@ -905,6 +954,7 @@ export class GameApp {
     // mitad de partida no mueve la marca de tablero.
     this.run.begin(randomUuid(), lv, this.currentPlatform());
     this.restartArmedUntil = 0;
+    this.cancelCountdown();
     this.loop.resetAccumulator();
     this.bufferedInput.clear();
     this.scoreSubmit.hide();
@@ -949,20 +999,55 @@ export class GameApp {
     this.music.setPaused(this.engine.phase === 'paused' || this.helpOpen);
   }
 
+  private showCountdown(label: string): void {
+    this.countdownEl.textContent = label;
+    this.countdownEl.classList.remove('hidden', 'pop');
+    void this.countdownEl.offsetWidth;
+    this.countdownEl.classList.add('pop');
+    this.sound.play('move');
+  }
+
+  private cancelCountdown(): void {
+    this.countdown.cancel();
+    this.countdownEl.classList.add('hidden');
+    this.countdownEl.classList.remove('pop');
+  }
+
+  /** Pausa la partida (o cancela una cuenta atrás en curso) y muestra el overlay. */
+  private pauseRun(playSound: boolean): void {
+    this.cancelCountdown();
+    if (this.engine.phase === 'playing') this.engine.pause();
+    if (playSound) this.sound.play('pause');
+    this.input.releaseAll();
+    this.bufferedInput.clear();
+    this.overlayView = 'pause';
+    this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
+    this.syncLeaderboardWarning();
+    this.syncMusicPause();
+  }
+
+  /** Oculta el overlay de pausa y arranca una cuenta atrás 3 · 2 · 1 antes de reanudar. */
+  private beginResume(): void {
+    this.hud.hideOverlay();
+    this.overlayView = 'none';
+    this.syncLeaderboardWarning();
+    if (prefersReducedMotion()) {
+      this.engine.resume();
+      this.syncMusicPause();
+      return;
+    }
+    const first = this.countdown.start(3, performance.now());
+    this.showCountdown(first);
+    this.needsRender = true;
+  }
+
   private togglePause(): void {
     if (this.helpOpen) return;
-    if (this.engine.phase === 'playing') {
-      this.engine.pause(); this.sound.play('pause'); this.input.releaseAll();
-      this.bufferedInput.clear();
-      this.overlayView = 'pause';
-      this.hud.showOverlay('PAUSA', 'Pulsa <span class="key">P</span> o <span class="key">Enter</span> para continuar', '');
-      this.syncLeaderboardWarning();
+    if (this.engine.phase === 'playing' || this.countdown.active) {
+      this.pauseRun(true);
     } else if (this.engine.phase === 'paused') {
-      this.engine.resume(); this.hud.hideOverlay();
-      this.overlayView = 'none';
-      this.syncLeaderboardWarning();
+      this.beginResume();
     }
-    this.syncMusicPause();
   }
 
   /**
@@ -991,8 +1076,10 @@ export class GameApp {
   private toggleHelp(): void {
     if (!this.helpOpen) {
       this.helpOpen = true;
-      this.helpAutoPaused = this.engine.phase === 'playing';
-      if (this.helpAutoPaused) this.engine.pause();
+      const wasActive = this.engine.phase === 'playing' || this.countdown.active;
+      this.helpAutoPaused = wasActive;
+      if (this.countdown.active) this.cancelCountdown();
+      if (this.engine.phase === 'playing') this.engine.pause();
       this.input.releaseAll();
       this.bufferedInput.clear();
       const overlay = this.helpOverlay;
@@ -1004,6 +1091,7 @@ export class GameApp {
       this.helpLock = lockBackground(overlay);
     } else {
       this.helpOpen = false;
+      saveHelpSeen(true);
       this.helpOverlay.classList.add('hidden-overlay');
       this.helpTrap?.release();
       this.helpTrap = null;
@@ -1054,7 +1142,8 @@ export class GameApp {
       const hit = this.debris.impacts[i];
       if (!hit) continue;
       strongest = Math.max(strongest, hit.strength);
-      this.board.particles.burst(new THREE.Vector3(hit.x, hit.y + 0.12, hit.z), 0xe8dcc0, 3, 1.4, 0.8);
+      debrisBurstOrigin.set(hit.x, hit.y + 0.12, hit.z);
+      this.board.particles.burst(debrisBurstOrigin, 0xe8dcc0, 3, 1.4, 0.8);
     }
     this.addShake(Math.min(0.16, visible * 0.02 + strongest * 0.08));
     const now = performance.now();
@@ -1072,26 +1161,41 @@ export class GameApp {
    */
   private step(rawDt: number, now: number): void {
     const t = this.timer.getElapsed();
+    let frameDirty = false;
+
+    if (this.countdown.active) {
+      const cd = this.countdown.tick(now);
+      if (cd.finished) {
+        this.cancelCountdown();
+        if (this.engine.phase === 'paused') {
+          this.engine.resume();
+          this.syncMusicPause();
+        }
+      } else if (cd.changed) {
+        this.showCountdown(cd.label);
+      }
+      frameDirty = true;
+    }
 
     // Cuenta atrás de la flecha de viento (solo corre mientras se juega).
     if (this.engine.phase === 'playing' && !this.helpOpen) this.storm.tick(rawDt);
 
-    let frameDirty = false;
     if (this.engine.phase === 'playing') {
       this.engine.update(rawDt);
       // Duración real jugada (RunController): huecos > 1 s no cuentan.
       this.run.tick(now);
-      frameDirty = true;
       // Calidad adaptativa (C3): con p95 sostenido por encima del presupuesto
-      // se degradan los efectos (nunca la resolución), con histéresis.
-      if (this.adaptive.push(rawDt * 1000, now / 1000)) this.debris.setQuality(this.adaptive.quality);
+      // se degradan partículas, confeti, escombros y sombras (nunca resolución).
+      if (this.adaptive.push(rawDt * 1000, now / 1000)) this.applyFxQuality(this.adaptive.quality);
 
       if (this.engine.gridVersion !== this.lastGridV || this.board.busyClearing) {
         this.board.syncLocked(this.engine.grid);
         if (!this.board.busyClearing) this.lastGridV = this.engine.gridVersion;
+        frameDirty = true;
       }
       if (this.engine.pieceVersion !== this.lastPieceV) {
         this.lastPieceV = this.engine.pieceVersion;
+        frameDirty = true;
         if (this.engine.active) {
           const sp = this.engine.special;
           this.board.setActive(this.engine.active.kind, this.engine.activeCells(), false, sp);
@@ -1119,26 +1223,30 @@ export class GameApp {
       if (this.musicAcc >= MUSIC_INTENSITY_INTERVAL) { this.musicAcc = 0; this.music.setIntensity(v); }
     }
 
-    if (this.board.update(rawDt)) {
+    const boardUpd = this.board.update(rawDt);
+    if (boardUpd.shadow && (this.shadowMinIntervalMs === 0 || now - this.lastShadowUpdateAt >= this.shadowMinIntervalMs)) {
       this.renderer.shadowMap.needsUpdate = true;
-      frameDirty = true;
+      this.lastShadowUpdateAt = now;
     }
-    // Guía/icono/granizo se animan sin mover geometría con sombra: basta con redibujar.
-    if (this.board.animating) frameDirty = true;
+    if (boardUpd.visual || this.board.animating) frameDirty = true;
     const fxDt = this.engine.phase === 'paused' || this.helpOpen ? 0 : rawDt;
     if (this.chaosFx.update(fxDt)) frameDirty = true;
 
     this.debris.setPaused(this.engine.phase === 'paused' || this.helpOpen);
     this.debris.update(rawDt);
+    if (this.debris.activeCount > 0) frameDirty = true;
     this.handleDebrisImpacts();
     this.stage.update(rawDt);
-    this.flash.update(rawDt);
+    if (this.flash.update(rawDt)) frameDirty = true;
     const s = this.shake.update(rawDt);
     if (s.x !== 0 || s.y !== 0) frameDirty = true;
 
+    const swayOn = this.effectsOn && !prefersReducedMotion();
+    if (swayOn && this.engine.phase === 'playing') frameDirty = true;
+
     if (frameDirty || this.needsRender) {
-      const swayX = Math.sin(t * 0.35) * 0.55;
-      const swayY = Math.sin(t * 0.27) * 0.35;
+      const swayX = swayOn ? Math.sin(t * 0.35) * 0.55 : 0;
+      const swayY = swayOn ? Math.sin(t * 0.27) * 0.35 : 0;
       const f = this.currentFrame();
       this.camera.position.set(swayX + s.x, f.targetY + 0.9 + swayY + s.y, f.dist);
       this.camera.lookAt(0, f.targetY + 0.3, 0);

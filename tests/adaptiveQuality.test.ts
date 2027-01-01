@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AdaptiveQuality } from '../src/render/fx/adaptiveQuality.js';
+import { fxProfileFor } from '../src/render/fx/fxQuality.js';
 
 /**
  * Alimenta la clase con una ventana completa de la misma duración de frame.
@@ -87,5 +88,20 @@ describe('AdaptiveQuality (C3)', () => {
     // 60 muestras: 58 a 10 ms y 2 a 200 ms → p95 = 10 ms (sano).
     for (let i = 0; i <= 60; i++) q.push(i < 58 ? 10 : 200, i * 0.05);
     expect(q.quality).toBe('high');
+  });
+});
+
+describe('fxProfileFor', () => {
+  it('escala partículas, confeti y cadencia de sombras de forma monótona entre low, medium y high', () => {
+    const low = fxProfileFor('low');
+    const med = fxProfileFor('medium');
+    const high = fxProfileFor('high');
+    expect(low.particleScale).toBeLessThan(med.particleScale);
+    expect(med.particleScale).toBeLessThan(high.particleScale);
+    expect(low.confettiDensity).toBeLessThan(med.confettiDensity);
+    expect(med.confettiDensity).toBeLessThan(high.confettiDensity);
+    expect(low.shadowMinIntervalMs).toBeGreaterThan(med.shadowMinIntervalMs);
+    expect(med.shadowMinIntervalMs).toBeGreaterThan(high.shadowMinIntervalMs);
+    expect(high.shadowMinIntervalMs).toBe(0);
   });
 });

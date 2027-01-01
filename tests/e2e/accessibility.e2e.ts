@@ -35,9 +35,10 @@ test('accesibilidad: inert en diálogos, alto contraste y escala de interfaz', a
   // La interfaz ampliada sigue cabiendo: sin scroll horizontal.
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1);
 
-  // Persistencia: al recargar se mantienen los dos ajustes.
+  // Persistencia: al recargar se mantienen los ajustes y la ayuda ya no se abre sola.
   await page.reload();
-  await page.waitForSelector('#btn-help-close', { state: 'visible' });
+  await page.waitForSelector('#btn-start', { state: 'visible' });
+  await expect(page.locator('#help-overlay')).toHaveClass(/hidden-overlay/);
   await expect(page.locator('body')).toHaveAttribute('data-contrast', 'high');
   const scaleAfterReload = await page.evaluate(() => document.documentElement.style.getPropertyValue('--ui-scale'));
   expect(scaleAfterReload).toBe('1.25');
