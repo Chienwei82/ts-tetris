@@ -119,6 +119,8 @@ export class TetrisEngine implements MutatorHost {
     this._stackHeight = stackHeight(this.grid);
   }
   private fallAcc = 0; private lockAcc = 0; private lockResets = 0;
+  /** Fila más baja alcanzada por la pieza activa (Extended Placement: al bajar reinicia `lockResets`). */
+  private lowestY = VISIBLE_ROWS;
   /** Segundos de gracia que le quedan a la pieza recién aparecida. */
   private graceTimer = 0;
   private readonly rng: () => number;
@@ -148,7 +150,7 @@ export class TetrisEngine implements MutatorHost {
     this.lastActionWasRotation = false; this.lastKickIndex = 0; this.b2bChain = 0;
     this.linesAtLevelStart = 0;
     this.levelTime = 0;
-    this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.softDrop = false;
+    this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.lowestY = VISIBLE_ROWS; this.softDrop = false;
     this.slippery = false;
     // Estado de tormentas: sin esto, una instancia reutilizada arrastraba las
     // columnas de granizo/roca de la partida anterior.
@@ -187,8 +189,9 @@ export class TetrisEngine implements MutatorHost {
     // La pieza nace con TODAS sus celdas dentro del campo visible. Las filas
     // ocultas quedan como margen para kicks/rotaciones cerca del techo; si una
     // celda sube ahí, el renderer la recorta en vez de pintarla sobre el marco.
-    this.active = { kind, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
-    this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.drillUsed = false;
+    const spawnY = VISIBLE_ROWS - 2;
+    this.active = { kind, rotation: 0, x: Math.floor(COLS / 2) - 1, y: spawnY };
+    this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.lowestY = spawnY; this.drillUsed = false;
     this.lastActionWasRotation = false; this.lastKickIndex = 0;
     // Ventana de gracia: las tormentas del Caos no tocan la pieza recién nacida.
     this.graceTimer = SPAWN_GRACE_SECONDS;
@@ -199,6 +202,11 @@ export class TetrisEngine implements MutatorHost {
     } else {
       this.emit({ type: 'spawn' });
     }
+  }
+  /** Progreso del temporizador de fijación (0..1) mientras apoya sobre el suelo/pila. */
+  get lockProgress(): number {
+    if (this.phase !== 'playing' || !this.active || this.lockAcc <= 0) return 0;
+    return Math.min(1, this.lockAcc / LOCK_DELAY);
   }
   /** Colisión de la pieza activa en su posición actual (sin asignar celdas). */
   private collidesActive(): boolean {
@@ -282,6 +290,10 @@ export class TetrisEngine implements MutatorHost {
     const { kind, rotation, x } = this.active;
     if (collidesAt(this.grid, kind, rotation, x, this.active.y - 1)) return false;
     this.active.y -= 1;
+    if (this.active.y < this.lowestY) {
+      this.lowestY = this.active.y;
+      this.lockResets = 0;
+    }
     // Caer (gravedad o caída suave) rompe la condición de "última acción: rotación".
     this.lastActionWasRotation = false;
     this.lastKickIndex = 0;
@@ -355,6 +367,17 @@ export class TetrisEngine implements MutatorHost {
     if (this.phase !== 'playing' || !this.active) return false;
     const from = this.active.rotation;
     const to = (((from + dir) % 4) + 4) % 4 as RotationState;
+    return this.applyRotation(from, to);
+  }
+  /** Rotación de 180° (con tabla de kicks 180° estándar). */
+  rotate180(): boolean {
+    if (this.phase !== 'playing' || !this.active) return false;
+    const from = this.active.rotation;
+    const to = ((from + 2) % 4) as RotationState;
+    return this.applyRotation(from, to);
+  }
+  private applyRotation(from: RotationState, to: RotationState): boolean {
+    if (!this.active) return false;
     const kicks = getKicks(this.active.kind, from, to);
     for (let i = 0; i < kicks.length; i++) {
       const k = kicks[i];
@@ -363,6 +386,10 @@ export class TetrisEngine implements MutatorHost {
       const ty = this.active.y + k.y;
       if (!collidesAt(this.grid, this.active.kind, to, tx, ty)) {
         this.active.rotation = to; this.active.x = tx; this.active.y = ty;
+        if (this.active.y < this.lowestY) {
+          this.lowestY = this.active.y;
+          this.lockResets = 0;
+        }
         // El T-spin depende de la última acción y del kick aplicado.
         this.lastActionWasRotation = true;
         this.lastKickIndex = i;
@@ -406,8 +433,9 @@ export class TetrisEngine implements MutatorHost {
       // El especial viaja con la pieza que sale del hueco (con su estado de taladro).
       this.special = tmpSpecial;
       this.drillUsed = tmpUsed;
-      this.active = { kind: tmp, rotation: 0, x: Math.floor(COLS / 2) - 1, y: VISIBLE_ROWS - 2 };
-      this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0;
+      const spawnY = VISIBLE_ROWS - 2;
+      this.active = { kind: tmp, rotation: 0, x: Math.floor(COLS / 2) - 1, y: spawnY };
+      this.fallAcc = 0; this.lockAcc = 0; this.lockResets = 0; this.lowestY = spawnY;
       this.lastActionWasRotation = false; this.lastKickIndex = 0;
       this.graceTimer = SPAWN_GRACE_SECONDS;
       this.pieceVersion++;

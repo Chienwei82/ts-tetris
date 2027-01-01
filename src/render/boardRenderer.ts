@@ -821,11 +821,25 @@ export class BoardRenderer {
     s.mesh.visible = false;
     this.ghostPool.push(s.mesh);
   }
+  private lastLockProgress = 0;
+
   /**
-   * Guía de la zona de impacto del powerup activo. `rows` (bomba) se pinta como
-   * bandas completas; el resto, celda a celda. Es una capa aditiva sobre el
-   * papel: comunica el efecto exacto antes de soltar la pieza.
+   * Indicador visual de *lock delay* (0..1): tiñe suavemente el contorno de la
+   * pieza activa hacia ámbar cálido conforme se agota el medio segundo de gracia.
    */
+  setLockProgress(progress: number): boolean {
+    const p = Math.max(0, Math.min(1, progress));
+    if (Math.abs(p - this.lastLockProgress) < 0.02 && (p > 0 || this.lastLockProgress === 0)) return false;
+    this.lastLockProgress = p;
+    const mat = activeOutlineMaterial();
+    // De blanco papel (#fffdf1) hacia ámbar vivo (#ff9838) al acercarse el lock.
+    const r = (255 + (255 - 255) * p) / 255;
+    const g = (253 + (152 - 253) * p) / 255;
+    const b = (241 + (56 - 241) * p) / 255;
+    mat.color.setRGB(r, g, b, THREE.SRGBColorSpace);
+    return true;
+  }
+
   /**
    * Zona de aviso superior. Es información de juego, no decoración: se mantiene
    * visible con efectos OFF y con movimiento reducido (en ese caso, sin pulso).
@@ -845,6 +859,11 @@ export class BoardRenderer {
     return true;
   }
 
+  /**
+   * Guía de la zona de impacto del powerup activo. `rows` (bomba) se pinta como
+   * bandas completas; el resto, celda a celda. Es una capa aditiva sobre el
+   * papel: comunica el efecto exacto antes de soltar la pieza.
+   */
   setSpecialGuide(guide: { kind: string; rows: number[]; cells: Vec2[] } | null): void {
     if (!guide) {
       this.guideOn = false;
@@ -1225,6 +1244,7 @@ export class BoardRenderer {
     this.guideOn = false;
     this.guideIMesh.count = 0;
     this.hitStopLeft = 0;
+    this.setLockProgress(0);
     this.setDanger('safe');
     this.hailFall.clear();
     this.specialKind = null;

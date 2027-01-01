@@ -16,6 +16,7 @@ export const INPUT_BUFFER_MS = 120;
 export type BufferedAction =
   | { type: 'move'; dir: -1 | 1 }
   | { type: 'rotate'; dir: 1 | -1 }
+  | { type: 'rotate180' }
   | { type: 'hold' };
 
 /** Subconjunto estructural de `TetrisEngine` que el buffer necesita. */
@@ -24,6 +25,7 @@ export interface InputTarget {
   readonly canHold: boolean;
   move(dx: -1 | 1): boolean;
   rotate(dir: 1 | -1): boolean;
+  rotate180?(): boolean;
   hold(): void;
   hardDrop(): void;
 }
@@ -72,6 +74,8 @@ export class BufferedInput {
         return target.move(action.dir);
       case 'rotate':
         return target.rotate(action.dir);
+      case 'rotate180':
+        return target.rotate180 ? target.rotate180() : false;
       case 'hold':
         if (!target.canHold) return false;
         target.hold();

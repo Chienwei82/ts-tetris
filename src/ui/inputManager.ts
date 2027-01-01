@@ -47,12 +47,17 @@ export class InputManager {
     this.releaseAll();
   }
 
+  /** Muestra u oculta el botón dedicado de caída suave en modo táctil. */
+  setTouchSoftDropVisible(visible: boolean): void {
+    this.touch.setSoftDropVisible(visible);
+  }
+
   getMode(): ControlMode { return this.mode; }
 
   /** Ajusta el DAS/ARR de teclado, táctil y mando a la vez. */
   setDasTiming(dasMs: number, arrMs: number): void {
     const dasSec = Math.max(0, dasMs) / 1000;
-    const arrSec = Math.max(8, arrMs) / 1000;
+    const arrSec = arrMs <= 0 ? 0 : Math.max(8, arrMs) / 1000;
     this.keyboard.setTiming(dasSec, arrSec);
     this.touch.setTiming(dasSec, arrSec);
     this.gamepad.setTiming(dasSec, arrSec);

@@ -57,8 +57,12 @@ for (const view of CASES) {
     }
     if (view.touch) {
       await expect(page.locator('#touch-controls')).toBeVisible();
-      for (const selector of ['#tc-drop', '#tc-hold', '#tc-left', '#tc-right', '#tc-ccw', '#tc-cw']) {
+      for (const selector of ['#tc-down', '#tc-drop', '#tc-hold', '#tc-left', '#tc-right', '#tc-ccw', '#tc-cw']) {
         expectInside(await boxOf(page, selector), view, selector);
+      }
+      if (view.height <= 480 && view.width > view.height) {
+        const hudLeft = await boxOf(page, '#hud-left');
+        expect(hudLeft.width, 'HUD lateral compacto en móvil apaisado').toBeLessThan(220);
       }
     } else {
       expectInside(await boxOf(page, '#hud-right'), view, '#hud-right');

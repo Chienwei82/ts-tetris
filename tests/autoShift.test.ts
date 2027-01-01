@@ -70,4 +70,14 @@ describe('AutoShift', () => {
     shift.update(0.01, () => { steps++; }, 0.55); // acc = 0.03 ≥ 0.02475
     expect(steps).toBe(1);
   });
+
+  it('con ARR = 0 (instantáneo) teletransporta la pieza hasta el borde al vencer el DAS', () => {
+    const shift = new AutoShift(0.1, 0);
+    let steps = 0;
+    shift.press();
+    shift.update(0.09, () => { steps++; });
+    expect(steps).toBe(0);
+    shift.update(0.02, () => { steps++; });
+    expect(steps).toBe(10);
+  });
 });

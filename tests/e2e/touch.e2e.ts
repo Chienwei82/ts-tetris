@@ -18,11 +18,12 @@ test('controles táctiles: jugables, sin solapes y dentro del viewport', async (
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1);
 
   const hold = await boxOf(page, '#tc-hold');
+  const down = await boxOf(page, '#tc-down');
   const drop = await boxOf(page, '#tc-drop');
   // HOLD aislada por encima de ⇊ para que un barrido hacia el hard drop sea seguro.
   expect(drop.y - (hold.y + hold.height), 'separación vertical HOLD/⇊').toBeGreaterThanOrEqual(20);
   // Objetivos táctiles cómodos y dentro del viewport.
-  for (const [name, box] of [['#tc-hold', hold], ['#tc-drop', drop]] as const) {
+  for (const [name, box] of [['#tc-hold', hold], ['#tc-down', down], ['#tc-drop', drop]] as const) {
     expect(box.width, name + ' ancho ≥ 40px').toBeGreaterThanOrEqual(40);
     expect(box.x, name + ' dentro por la izquierda').toBeGreaterThanOrEqual(-1);
     expect(box.y, name + ' dentro por arriba').toBeGreaterThanOrEqual(-1);
@@ -30,10 +31,11 @@ test('controles táctiles: jugables, sin solapes y dentro del viewport', async (
     expect(box.y + box.height, name + ' dentro por abajo').toBeLessThanOrEqual(845);
   }
 
-  // Jugar con los botones: mover, rotar, reservar y soltar.
+  // Jugar con los botones: mover, rotar, bajar suave, reservar y soltar.
   await page.locator('#tc-left').tap();
   await page.locator('#tc-right').tap();
   await page.locator('#tc-cw').tap();
+  await page.locator('#tc-down').tap();
   await page.locator('#tc-hold').tap();
   await page.locator('#tc-drop').tap();
   await expect(page.locator('#score')).not.toHaveText('0');
@@ -64,6 +66,18 @@ test('controles táctiles: jugables, sin solapes y dentro del viewport', async (
     expect(box.x + box.width, selector + ' derecha').toBeLessThanOrEqual(391);
     expect(box.y + box.height, selector + ' abajo').toBeLessThanOrEqual(845);
   }
+
+  // Modo zurdo: invierte horizontalmente los dos clústeres de controles táctiles.
+  const padRightHanded = await boxOf(page, '#tc-pad');
+  const btnsRightHanded = await boxOf(page, '#tc-buttons');
+  expect(padRightHanded.x, 'diestro: pad a la izquierda').toBeLessThan(btnsRightHanded.x);
+  await page.evaluate(() => {
+    const cb = document.getElementById('touch-left-handed') as HTMLInputElement | null;
+    if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+  });
+  const padLeftHanded = await boxOf(page, '#tc-pad');
+  const btnsLeftHanded = await boxOf(page, '#tc-buttons');
+  expect(btnsLeftHanded.x, 'zurdo: botones a la izquierda').toBeLessThan(padLeftHanded.x);
 
   await context.close();
   expectCleanConsole(watch);

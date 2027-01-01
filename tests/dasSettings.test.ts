@@ -26,7 +26,8 @@ describe('ajustes DAS/ARR', () => {
     expect(timingForPreset('custom', { dasMs: 120, arrMs: 33 })).toEqual({ preset: 'custom', dasMs: 120, arrMs: 33 });
     expect(clampDasMs(10)).toBe(DAS_MIN_MS);
     expect(clampDasMs(999)).toBe(DAS_MAX_MS);
-    expect(clampArrMs(1)).toBe(ARR_MIN_MS);
+    expect(clampArrMs(-5)).toBe(ARR_MIN_MS);
+    expect(clampArrMs(0)).toBe(0);
     expect(clampArrMs(999)).toBe(ARR_MAX_MS);
     expect(clampDasMs(Number.NaN)).toBe(DEFAULT_DAS_TIMING.dasMs);
   });
@@ -40,8 +41,9 @@ describe('ajustes DAS/ARR', () => {
     expect(parseDasTiming('{"preset":"fast"}')).toEqual({ preset: 'fast', dasMs: 100, arrMs: 25 });
   });
 
-  it('convierte a segundos para AutoShift', () => {
+  it('convierte a segundos para AutoShift (incluido ARR 0 ms instantáneo)', () => {
     expect(toShiftTiming(timingForPreset('normal'))).toEqual({ dasSec: 0.15, arrSec: 0.045 });
+    expect(toShiftTiming(timingForPreset('custom', { dasMs: 100, arrMs: 0 }))).toEqual({ dasSec: 0.1, arrSec: 0 });
   });
 
   it('reconoce los presets válidos', () => {

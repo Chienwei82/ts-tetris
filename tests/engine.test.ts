@@ -30,7 +30,8 @@ describe('pieces', () => {
       }
     }
     expect(getKicks('O', 0, 1)).toEqual([{ x: 0, y: 0 }]);
-    expect(getKicks('J', 0, 2)).toEqual([{ x: 0, y: 0 }]); // non-adjacent: fallback
+    expect(getKicks('J', 0, 2)).toHaveLength(6); // giro 180° con kicks estándar
+    expect(getKicks('J', 0, 0)).toEqual([{ x: 0, y: 0 }]); // identidad: fallback
   });
 });
 describe('gravityInterval', () => {
@@ -327,5 +328,54 @@ describe('dirty-flag versions (gridVersion / pieceVersion)', () => {
     expect(col8.filter((v) => v === 'L')).toHaveLength(5);
     // drillColumns debe incluir la columna 3
     expect(e.drillColumns).toContain(3);
+  });
+
+  it('rotate180 gira la pieza 180° (0→2 y 1→3) y aplica kicks contra el suelo', () => {
+    const e = new TetrisEngine({ rng: seqRng() });
+    e.start();
+    e.active = { kind: 'T', rotation: 0, x: 4, y: 10 };
+    expect(e.rotate180()).toBe(true);
+    expect(e.active.rotation).toBe(2);
+    expect(e.rotate180()).toBe(true);
+    expect(e.active.rotation).toBe(0);
+    // Contra el suelo en estado 0, 180° (0→2) patea hacia arriba (+1) para encajar.
+    e.active = { kind: 'T', rotation: 0, x: 4, y: 0 };
+    expect(e.rotate180()).toBe(true);
+    expect(e.active.rotation).toBe(2);
+    expect(e.active.y).toBeGreaterThanOrEqual(1);
+  });
+
+  it('lockProgress vale 0 en el aire y avanza de 0 a 1 mientras apoya en el suelo', () => {
+    const e = new TetrisEngine({ rng: seqRng() });
+    e.start();
+    e.active = { kind: 'O', rotation: 0, x: 4, y: 10 };
+    expect(e.lockProgress).toBe(0);
+    // Bajar hasta el suelo sin fijar aún
+    e.active = { kind: 'O', rotation: 0, x: 4, y: 0 };
+    e.update(0.25); // mitad de LOCK_DELAY (0.5 s)
+    expect(e.lockProgress).toBeGreaterThan(0.4);
+    expect(e.lockProgress).toBeLessThan(0.6);
+  });
+
+  it('Extended Placement: bajar a una nueva fila más baja reinicia el límite de 15 reinicios de lock', () => {
+    const e = new TetrisEngine({ rng: seqRng() });
+    e.start();
+    // Escalón en x=0..4 a altura y=2, hueco en x=5..9 hasta el suelo.
+    for (let x = 0; x < 5; x++) e.grid[1]![x] = 'I';
+    e.active = { kind: 'O', rotation: 0, x: 1, y: 2 };
+    // Agotar 15 movimientos laterales apoyado en el escalón (y=2)
+    for (let i = 0; i < 15; i++) {
+      e.update(0.1);
+      e.move(i % 2 === 0 ? 1 : -1);
+    }
+    // Mover al borde derecho y caer al hueco (y baja a 0 → nueva lowestY reinicia contador)
+    e.active = { kind: 'O', rotation: 0, x: 6, y: 2 };
+    expect(e.moveDown()).toBe(true);
+    expect(e.moveDown()).toBe(true);
+    expect(e.active.y).toBe(0);
+    // Ahora vuelve a tener margen de lock delay al moverse en y=0
+    e.update(0.4);
+    expect(e.move(1)).toBe(true);
+    expect(e.lockProgress).toBe(0);
   });
 });

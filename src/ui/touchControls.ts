@@ -22,6 +22,8 @@ export class TouchControls {
   private readonly actions: InputActions;
   private readonly leftShift: AutoShift;
   private readonly rightShift: AutoShift;
+  private readonly softDropBtn: HTMLElement | null;
+  private softDropHeld = false;
   private readonly stepLeft = (): void => { this.actions.onLeft(); };
   private readonly stepRight = (): void => { this.actions.onRight(); };
   private readonly cleanups: Array<() => void> = [];
@@ -37,6 +39,19 @@ export class TouchControls {
     this.bindButton('tc-cw', () => actions.onRotateCW());
     this.bindButton('tc-drop', () => actions.onHardDrop());
     this.bindButton('tc-hold', () => actions.onHold());
+    this.softDropBtn = root.querySelector<HTMLElement>('#tc-down');
+    if (this.softDropBtn) this.bindSoftDrop(this.softDropBtn);
+  }
+
+  /** Muestra u oculta el botón dedicado de caída suave (▼). */
+  setSoftDropVisible(visible: boolean): void {
+    if (!this.softDropBtn) return;
+    this.softDropBtn.classList.toggle('hidden', !visible);
+    if (!visible && this.softDropHeld) {
+      this.softDropHeld = false;
+      this.softDropBtn.classList.remove('active');
+      this.actions.setSoftDrop(false);
+    }
   }
 
   /** Mismos DAS/ARR que teclado y mando (se puede cambiar en caliente). */
@@ -64,12 +79,54 @@ export class TouchControls {
   releaseAll(): void {
     this.leftShift.release();
     this.rightShift.release();
+    if (this.softDropHeld) {
+      this.softDropHeld = false;
+      this.softDropBtn?.classList.remove('active');
+      this.actions.setSoftDrop(false);
+    }
   }
 
   dispose(): void {
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
     this.releaseAll();
+  }
+
+  private bindSoftDrop(btn: HTMLElement): void {
+    const down = (e: PointerEvent): void => {
+      e.preventDefault();
+      btn.setPointerCapture(e.pointerId);
+      btn.classList.add('active');
+      this.softDropHeld = true;
+      this.actions.setSoftDrop(true);
+      this.actions.onDown();
+    };
+    const up = (e: PointerEvent): void => {
+      e.preventDefault();
+      btn.classList.remove('active');
+      if (this.softDropHeld) {
+        this.softDropHeld = false;
+        this.actions.setSoftDrop(false);
+      }
+      if (btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
+    };
+    const lost = (): void => {
+      btn.classList.remove('active');
+      if (this.softDropHeld) {
+        this.softDropHeld = false;
+        this.actions.setSoftDrop(false);
+      }
+    };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('lostpointercapture', lost);
+    this.cleanups.push(() => {
+      btn.removeEventListener('pointerdown', down);
+      btn.removeEventListener('pointerup', up);
+      btn.removeEventListener('pointercancel', up);
+      btn.removeEventListener('lostpointercapture', lost);
+    });
   }
 
   private bindButton(id: string, onDown: () => void): void {
