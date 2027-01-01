@@ -18,7 +18,7 @@ export interface ShiftTiming {
 
 export const DAS_MIN_MS = 50;
 export const DAS_MAX_MS = 300;
-export const ARR_MIN_MS = 10;
+export const ARR_MIN_MS = 0;
 export const ARR_MAX_MS = 100;
 
 export const DAS_PRESETS: Record<Exclude<DasPreset, 'custom'>, { dasMs: number; arrMs: number }> = {

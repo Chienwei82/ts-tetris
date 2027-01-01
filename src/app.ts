@@ -46,7 +46,7 @@ import { HUD } from './ui/hud.js';
 import { trapFocus } from './ui/focusTrap.js';
 import type { FocusTrap } from './ui/focusTrap.js';
 import { drawHold, drawNext, drawPieceIcon } from './ui/preview.js';
-import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, loadHighContrast, loadUiScale, loadHelpSeen, loadHapticsEnabled, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming, saveHighContrast, saveUiScale, saveHelpSeen, saveHapticsEnabled } from './ui/settings.js';
+import { loadEffectsEnabled, loadMusicEnabled, loadMusicGenre, loadFxQuality, loadChaosLightning, loadChaosHail, loadShakeEnabled, loadFlashEnabled, loadPiecePatterns, loadDasTiming, loadHighContrast, loadUiScale, loadHelpSeen, loadHapticsEnabled, loadTouchSoftDrop, loadTouchLeftHanded, prefersReducedMotion, saveEffectsEnabled, saveMusicEnabled, saveMusicGenre, saveFxQuality, saveChaosLightning, saveChaosHail, saveShakeEnabled, saveFlashEnabled, savePiecePatterns, saveDasTiming, saveHighContrast, saveUiScale, saveHelpSeen, saveHapticsEnabled, saveTouchSoftDrop, saveTouchLeftHanded } from './ui/settings.js';
 import type { UiScale } from './ui/settings.js';
 import { FeedbackDirector } from './ui/feedbackDirector.js';
 import type { FeedbackPriority } from './ui/feedbackDirector.js';
@@ -138,6 +138,8 @@ export class GameApp {
   private shakeOn = true;
   private flashOn = true;
   private hapticsOn = true;
+  private touchSoftDropOn = true;
+  private touchLeftHanded = false;
   private patternsOn = false;
   private musicOn = true;
   private musicGenre: GenreId;
@@ -346,6 +348,7 @@ export class GameApp {
       onDown: () => { this.engine.moveDown(); },
       onRotateCW: () => { this.pressInput({ type: 'rotate', dir: 1 }); },
       onRotateCCW: () => { this.pressInput({ type: 'rotate', dir: -1 }); },
+      onRotate180: () => { this.pressInput({ type: 'rotate180' }); },
       onHardDrop: () => { this.engine.hardDrop(); },
       onHold: () => { this.pressInput({ type: 'hold' }); this.refreshPreviews(); },
       onPause: () => { if (this.helpOpen) this.toggleHelp(); else this.togglePause(); },
@@ -446,16 +449,25 @@ export class GameApp {
     const cameraShakeCheck = byId<HTMLInputElement>('camera-shake');
     const clearFlashCheck = byId<HTMLInputElement>('clear-flash');
     const hapticsCheck = byId<HTMLInputElement>('haptics-enabled');
+    const touchSoftDropCheck = byId<HTMLInputElement>('touch-soft-drop');
+    const touchLeftHandedCheck = byId<HTMLInputElement>('touch-left-handed');
     const piecePatternsCheck = byId<HTMLInputElement>('piece-patterns');
     const fxQualitySelect = byId<HTMLSelectElement>('fx-quality');
     const highContrastCheck = byId<HTMLInputElement>('high-contrast');
     const uiScaleSelect = byId<HTMLSelectElement>('ui-scale');
+
+    this.touchSoftDropOn = loadTouchSoftDrop();
+    this.touchLeftHanded = loadTouchLeftHanded();
+    this.input.setTouchSoftDropVisible(this.touchSoftDropOn);
+    document.body.classList.toggle('left-handed', this.touchLeftHanded);
 
     chaosLightningCheck.checked = this.chaosLightningOn;
     chaosHailCheck.checked = this.chaosHailOn;
     cameraShakeCheck.checked = this.shakeOn;
     clearFlashCheck.checked = this.flashOn;
     hapticsCheck.checked = this.hapticsOn;
+    touchSoftDropCheck.checked = this.touchSoftDropOn;
+    touchLeftHandedCheck.checked = this.touchLeftHanded;
     piecePatternsCheck.checked = this.patternsOn;
     fxQualitySelect.value = this.fxQuality;
     highContrastCheck.checked = this.highContrast;
@@ -483,6 +495,16 @@ export class GameApp {
       this.hapticsOn = hapticsCheck.checked;
       this.haptics.setEnabled(this.hapticsOn);
       saveHapticsEnabled(this.hapticsOn);
+    });
+    touchSoftDropCheck.addEventListener('change', () => {
+      this.touchSoftDropOn = touchSoftDropCheck.checked;
+      this.input.setTouchSoftDropVisible(this.touchSoftDropOn);
+      saveTouchSoftDrop(this.touchSoftDropOn);
+    });
+    touchLeftHandedCheck.addEventListener('change', () => {
+      this.touchLeftHanded = touchLeftHandedCheck.checked;
+      document.body.classList.toggle('left-handed', this.touchLeftHanded);
+      saveTouchLeftHanded(this.touchLeftHanded);
     });
     piecePatternsCheck.addEventListener('change', () => {
       this.patternsOn = piecePatternsCheck.checked;
@@ -641,7 +663,7 @@ export class GameApp {
       dasInput.value = String(this.dasTiming.dasMs);
       arrInput.value = String(this.dasTiming.arrMs);
       dasOut.textContent = this.dasTiming.dasMs + ' ms';
-      arrOut.textContent = this.dasTiming.arrMs + ' ms';
+      arrOut.textContent = this.dasTiming.arrMs === 0 ? '0 ms (inst.)' : this.dasTiming.arrMs + ' ms';
       customRow.hidden = this.dasTiming.preset !== 'custom';
       this.input.setDasTiming(this.dasTiming.dasMs, this.dasTiming.arrMs);
       if (persist) saveDasTiming(this.dasTiming);
@@ -1104,8 +1126,9 @@ export class GameApp {
   }
 
   private previewCount(): number {
-    // En la tira compacta el canvas mide ~42 px: dos piezas conservan detalle.
-    return this.winW <= 720 || this.winH <= 480 ? 2 : 3;
+    // En la tira compacta el canvas mide ~42 px: dos piezas conservan detalle;
+    // en escritorio se muestran 4 piezas del queue.
+    return this.winW <= 720 || this.winH <= 480 ? 2 : 4;
   }
 
   private refreshPreviews(): void {
@@ -1222,6 +1245,8 @@ export class GameApp {
       this.musicAcc += rawDt;
       if (this.musicAcc >= MUSIC_INTENSITY_INTERVAL) { this.musicAcc = 0; this.music.setIntensity(v); }
     }
+
+    if (this.board.setLockProgress(this.engine.phase === 'playing' ? this.engine.lockProgress : 0)) frameDirty = true;
 
     const boardUpd = this.board.update(rawDt);
     if (boardUpd.shadow && (this.shadowMinIntervalMs === 0 || now - this.lastShadowUpdateAt >= this.shadowMinIntervalMs)) {

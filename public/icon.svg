@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#bfe3f5"/>
+  <rect x="34" y="34" width="444" height="444" rx="74" fill="#f7efdb" stroke="#3b2b20" stroke-width="18"/>
+  <!-- Shadow -->
+  <g fill="rgba(59,43,32,0.22)" transform="translate(14,16)">
+    <rect x="196" y="132" width="120" height="120" rx="18"/>
+    <rect x="76" y="252" width="120" height="120" rx="18"/>
+    <rect x="196" y="252" width="120" height="120" rx="18"/>
+    <rect x="316" y="252" width="120" height="120" rx="18"/>
+  </g>
+  <!-- Papercraft T-tetromino -->
+  <g stroke="#3b2b20" stroke-width="16" stroke-linejoin="round">
+    <rect x="196" y="132" width="120" height="120" rx="18" fill="#b477e6"/>
+    <rect x="76" y="252" width="120" height="120" rx="18" fill="#e04e39"/>
+    <rect x="196" y="252" width="120" height="120" rx="18" fill="#ffc93c"/>
+    <rect x="316" y="252" width="120" height="120" rx="18" fill="#46c6d4"/>
+  </g>
+  <!-- Inner paper panels -->
+  <g fill="rgba(255,255,255,0.22)">
+    <rect x="216" y="152" width="80" height="80" rx="10"/>
+    <rect x="96" y="272" width="80" height="80" rx="10"/>
+    <rect x="216" y="272" width="80" height="80" rx="10"/>
+    <rect x="336" y="272" width="80" height="80" rx="10"/>
+  </g>
+</svg>

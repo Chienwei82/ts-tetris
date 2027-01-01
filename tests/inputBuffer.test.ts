@@ -112,4 +112,25 @@ describe('buffer de entrada (120 ms)', () => {
     expect(e.active.rotation).toBe(1);
     expect(e.canHold).toBe(true);
   });
+
+  it('un giro 180° rechazado justo antes del lock se aplica a la pieza siguiente', () => {
+    const e = new TetrisEngine({ rng: seqRng() });
+    e.start();
+    // Bloquear completamente la T en (5,10) para cualquier giro 180°
+    e.active = { kind: 'T', rotation: 0, x: 5, y: 10 };
+    for (let dy = -1; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const rx = 5 + dx, ry = 10 + dy;
+        if (rx >= 0 && rx < 10 && ry >= 0) e.grid[ry]![rx] = 'I';
+      }
+    }
+    for (const c of e.activeCells()) e.grid[c.y]![c.x] = 0;
+    const buf = new BufferedInput();
+    expect(buf.press({ type: 'rotate180' }, e, 1000)).toBe(false);
+    expect(buf.hasPending()).toBe(true);
+    e.active = { kind: 'T', rotation: 0, x: 4, y: 16 };
+    expect(buf.onSpawn(e, 1060)).toBe(true);
+    expect(e.active.rotation).toBe(2);
+    expect(buf.hasPending()).toBe(false);
+  });
 });

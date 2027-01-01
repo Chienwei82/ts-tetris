@@ -16,7 +16,8 @@ interface Rect { x: number; y: number; w: number; h: number }
  * 1-row pieces (I) from dwarfing the 2-row ones in the queue.
  */
 function fitCell(pw: number, ph: number, rect: Rect): number {
-  return Math.min((rect.w - 18) / pw, (rect.h - 18) / ph, rect.h / 2.5);
+  const padY = Math.min(18, rect.h * 0.24);
+  return Math.min((rect.w - 18) / pw, (rect.h - padY) / ph, rect.h / 2.5);
 }
 /** El powerup literal: el objeto (💣/⚡/🔩) en grande, nunca la forma del tetromino. */
 function drawSpecialObject(ctx: CanvasRenderingContext2D, rect: Rect, special: string): void {
@@ -111,22 +112,22 @@ function drawSpecialBadge(ctx: CanvasRenderingContext2D, rect: Rect, special: Sp
   ctx.fillText(info.label, x + w / 2, y + h / 2 + 1);
   ctx.restore();
 }
-/** Next-queue preview: hasta 3 piezas; en móvil se piden 2 para que sigan legibles. */
+/** Next-queue preview: hasta 4 piezas en escritorio; en móvil se piden 2 para que sigan legibles. */
 export function drawNext(
   canvas: HTMLCanvasElement,
   kinds: PieceKind[],
   special: SpecialKind | null = null,
-  count = 3,
+  count = 4,
   patterns = false
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const shown = kinds.slice(0, Math.max(1, Math.min(3, Math.floor(count))));
+  const shown = kinds.slice(0, Math.max(1, Math.min(4, Math.floor(count))));
   if (shown.length === 0) {
     drawPieceIn(ctx, null, { x: 0, y: 0, w: canvas.width, h: canvas.height });
     return;
   }
-  const firstH = shown.length === 1 ? canvas.height : canvas.height * 0.4;
+  const firstH = shown.length === 1 ? canvas.height : shown.length >= 4 ? canvas.height * 0.34 : canvas.height * 0.4;
   const restH = shown.length > 1 ? (canvas.height - firstH) / (shown.length - 1) : 0;
   shown.forEach((kind, i) => {
     const rect = i === 0

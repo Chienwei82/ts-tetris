@@ -224,3 +224,29 @@ export function loadHapticsEnabled(): boolean {
 export function saveHapticsEnabled(on: boolean): void {
   try { window.localStorage.setItem(HAPTICS_KEY, on ? '1' : '0'); } catch { /* ignore */ }
 }
+
+const TOUCH_SOFT_DROP_KEY = 'tetris-3d:touch-soft-drop';
+const TOUCH_LEFT_HANDED_KEY = 'tetris-3d:touch-left-handed';
+
+/** Botón dedicado de caída suave (▼) en controles táctiles; activo por defecto. */
+export function loadTouchSoftDrop(): boolean {
+  try {
+    const v = window.localStorage.getItem(TOUCH_SOFT_DROP_KEY);
+    if (v === '0') return false;
+    if (v === '1') return true;
+  } catch { /* ignore */ }
+  return true;
+}
+export function saveTouchSoftDrop(on: boolean): void {
+  try { window.localStorage.setItem(TOUCH_SOFT_DROP_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+}
+
+/** Modo zurdo para controles táctiles (intercambia los clusters izquierdo y derecho). */
+export function loadTouchLeftHanded(): boolean {
+  try {
+    return window.localStorage.getItem(TOUCH_LEFT_HANDED_KEY) === '1';
+  } catch { return false; }
+}
+export function saveTouchLeftHanded(on: boolean): void {
+  try { window.localStorage.setItem(TOUCH_LEFT_HANDED_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+}

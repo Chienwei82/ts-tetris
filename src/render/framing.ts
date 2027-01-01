@@ -69,6 +69,11 @@ export function frameBandsFor(input: FrameBandsInput): FrameBands {
   const aspect = w / h;
 
   if (compact) {
+    // En móvil horizontal `#hud-left` pasa a columna lateral izquierda,
+    // liberando toda la altura vertical para agrandar el tablero.
+    if (h <= 480 && w > h) {
+      return { top: 0, bottom: 0 };
+    }
     const topPx = Math.round(104 * scale);
     const bottomPx = input.touch && aspect < 1 ? 200 : 0;
     return { top: topPx / h, bottom: bottomPx / h };

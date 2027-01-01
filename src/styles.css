@@ -41,6 +41,11 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   box-shadow: 0 2px 4px rgba(var(--shadow), 0.18);
 }
 #hud-left { left: calc(18px + env(safe-area-inset-left, 0px)); transform: rotate(-1deg); }
+@media (max-height: 780px) and (min-width: 721px) {
+  #hud-left { top: calc(12px + env(safe-area-inset-top, 0px)); padding: 12px 14px; }
+  #hud-left .stat { margin-bottom: 8px; }
+  #hud-left .stat:last-child { margin-bottom: 0; }
+}
 #hud-right { right: calc(18px + env(safe-area-inset-right, 0px)); width: 216px; transform: rotate(0.8deg); }
 /* Plegado: el panel se convierte en una píldora compacta para no competir con el tablero. */
 #hud-right:has(#controls-details:not([open])) { width: auto; padding: 16px 14px 9px; }
@@ -489,6 +494,7 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
   position: absolute; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(22px + env(safe-area-inset-bottom, 0px));
   display: flex; flex-direction: column; align-items: flex-end; gap: 34px; pointer-events: none;
 }
+#tc-drop-row { display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
 .tc-btn {
   pointer-events: auto; width: 72px; height: 72px; padding: 0; border-radius: 18px;
   background: rgba(253, 249, 238, 0.55); color: var(--ink); font-size: 28px;
@@ -500,9 +506,21 @@ button.ghost { background: var(--paper-hi); color: var(--ink); }
 #tc-rotate .tc-btn { width: 68px; height: 68px; font-size: 28px; }
 /* ⇊ hard drop: acción más usada → la más grande, en la esquina. */
 #tc-drop { width: 96px; height: 96px; font-size: 42px; border-radius: 26px; }
+/* ▼ caída suave dedicada (opcional, al lado de ⇊). */
+.tc-btn.tc-soft { width: 54px; height: 54px; font-size: 22px; border-radius: 15px; }
+.tc-btn.hidden { display: none; }
 /* HOLD: poco usada y destructiva → pequeña y aislada. */
 .tc-btn.tc-small { width: 46px; height: 46px; font-size: 13px; border-radius: 12px; }
 .tc-btn.active, .tc-btn:active { transform: translate(3px, 4px); box-shadow: 0 0 0 rgba(var(--shadow), 0.25); background: var(--yellow); }
+/* Modo zurdo: intercambia los clusters izquierdo y derecho para pulgar izquierdo en ⇊. */
+body.touch.left-handed #tc-pad {
+  left: auto; right: calc(16px + env(safe-area-inset-right, 0px));
+}
+body.touch.left-handed #tc-buttons {
+  right: auto; left: calc(16px + env(safe-area-inset-left, 0px));
+  align-items: flex-start;
+}
+body.touch.left-handed #tc-drop-row { flex-direction: row-reverse; }
 
 /* ============ Pantalla de selección de modo (fallback) ============ */
 #mode-overlay {
@@ -580,7 +598,7 @@ body.touch #bottom-bar .bb-label { display: none; }
 }
 
 
-/* ============ Pantallas bajas (móvil horizontal): botones compactos, sin solapes ============ */
+/* ============ Pantallas bajas (móvil horizontal): HUD lateral + botones compactos ============ */
 @media (max-height: 480px) {
   /* Las opciones de inicio pueden superar la altura de un móvil apaisado. */
   #overlay { align-items: flex-start; overflow-y: auto; padding: 12px 0; }
@@ -589,11 +607,29 @@ body.touch #bottom-bar .bb-label { display: none; }
   #tc-move .tc-btn { width: 68px; height: 68px; font-size: 26px; }
   #tc-rotate .tc-btn { width: 58px; height: 58px; font-size: 24px; }
   #tc-drop { width: 76px; height: 76px; font-size: 34px; border-radius: 20px; }
+  .tc-btn.tc-soft { width: 48px; height: 48px; font-size: 19px; border-radius: 13px; }
   .tc-btn.tc-small { width: 42px; height: 42px; font-size: 12px; border-radius: 11px; }
-  #tc-pad, #tc-buttons { gap: 12px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-  #tc-buttons { gap: 26px; }
+  #tc-pad, #tc-buttons { gap: 10px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  #tc-buttons { gap: 22px; }
   body.touch #bottom-bar { gap: 4px; }
   body.touch #bottom-bar button { min-height: 32px; font-size: 13px; padding: 4px 7px; }
+}
+
+/* Móvil apaisado: #hud-left pasa a columna lateral izquierda, liberando toda la altura del tablero. */
+@media (max-height: 480px) and (orientation: landscape) {
+  #hud-left, body.touch #hud-left {
+    left: calc(6px + env(safe-area-inset-left, 0px));
+    right: auto;
+    width: 176px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 6px 8px;
+  }
+  #hud-primary { justify-content: space-between; }
+  #hud-progress { flex: 0 0 auto; }
+  #hud-previews { justify-content: space-between; }
+  #hud-alerts { top: calc(8px + env(safe-area-inset-top, 0px)); }
 }
 
 /* ============ Menu de musica (popover sobre la bottom-bar) ============ */

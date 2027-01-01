@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#bfe3f5" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
     <title>TETRIS 3D · Paper Quest</title>
     <meta name="description" content="Tetris 3D jugable en el navegador — TypeScript + three.js, estilo papercraft" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -49,7 +55,7 @@
         </div>
       </div>
       <div id="hud-previews">
-        <div class="stat hud-next"><label>Siguiente</label><canvas id="next" width="160" height="190"></canvas></div>
+        <div class="stat hud-next"><label>Siguiente</label><canvas id="next" width="160" height="196"></canvas></div>
         <div class="stat hud-hold"><label>Reserva <span class="key">HOLD</span></label><canvas id="hold" width="160" height="80"></canvas></div>
       </div>
     </aside>
@@ -58,8 +64,8 @@
       <details id="controls-details" open>
         <summary id="controls-summary">Controles</summary>
         <ul id="controls-list">
-          <li><span class="key">←</span><span class="key">→</span> mover · <span class="key">↓</span> bajar</li>
-          <li><span class="key">↑</span><span class="key">X</span><span class="key">Z</span> rotar</li>
+          <li><span class="key">←</span><span class="key">→</span> / <span class="key">A</span><span class="key">D</span> mover · <span class="key">↓</span>/<span class="key">S</span> bajar</li>
+          <li><span class="key">↑</span><span class="key">X</span><span class="key">W</span> / <span class="key">Z</span><span class="key">Q</span> rotar · <span class="key">F</span> 180°</li>
           <li><span class="key">Espacio</span> caída instantánea</li>
           <li><span class="key">C</span> / <span class="key">Shift</span> reserva</li>
           <li><span class="key">P</span> pausa · <span class="key">R</span> reinicio</li>
@@ -133,6 +139,14 @@
               <input type="checkbox" id="haptics-enabled" />
               <span>📳 Vibración háptica (móvil)</span>
             </label>
+            <label class="check-row" for="touch-soft-drop">
+              <input type="checkbox" id="touch-soft-drop" />
+              <span>▼ Botón de caída suave (móvil)</span>
+            </label>
+            <label class="check-row" for="touch-left-handed">
+              <input type="checkbox" id="touch-left-handed" />
+              <span>✋ Modo zurdo (controles táctiles)</span>
+            </label>
             <label class="check-row" for="piece-patterns">
               <input type="checkbox" id="piece-patterns" />
               <span>♿ Motivos por pieza</span>
@@ -164,9 +178,9 @@
               <label for="das-custom">DAS <output id="das-custom-out">150 ms</output></label>
               <input id="das-custom" type="range" min="50" max="300" step="5" value="150" />
               <label for="arr-custom">ARR <output id="arr-custom-out">45 ms</output></label>
-              <input id="arr-custom" type="range" min="10" max="100" step="5" value="45" />
+              <input id="arr-custom" type="range" min="0" max="100" step="5" value="45" />
             </div>
-            <p class="option-hint">DAS es cuánto espera al mantener ◀/▶ antes de repetir; ARR, cada cuánto repite después. Se aplica igual a teclado, botones táctiles y mando.</p>
+            <p class="option-hint">DAS es cuánto espera al mantener ◀/▶ antes de repetir; ARR, cada cuánto repite después (0 ms = desplazamiento instantáneo al borde). Se aplica igual a teclado, botones táctiles y mando.</p>
           </details>
         </div>
         <div class="btn-row">
@@ -218,13 +232,13 @@
         <ul class="help-list">
           <li><strong>👆 Arrastra la pieza</strong> — muévela a los lados y hacia abajo (caída suave, +1 punto por fila).</li>
           <li><strong>👆 Toca el tablero</strong> — rota la pieza en sentido horario.</li>
-          <li><strong><span class="key">◀</span> <span class="key">▶</span> mover · <span class="key">↺</span> <span class="key">↻</span> rotar</strong> — botones grandes y precisos.</li>
-          <li><strong><span class="key">⇊</span> Caída instantánea</strong> — lanza la pieza abajo: +2 puntos por fila.</li>
+          <li><strong><span class="key">◀</span> <span class="key">▶</span> mover · <span class="key">↺</span> <span class="key">↻</span> rotar</strong> — botones grandes y precisos (en Ajustes avanzados puedes activar el <strong>modo zurdo</strong>).</li>
+          <li><strong><span class="key">▼</span> Caída suave · <span class="key">⇊</span> Caída instantánea</strong> — baja rápido con precisión (+1 pt/fila) o lanza la pieza abajo (+2 pts/fila). El botón <span class="key">▼</span> se puede ocultar en Ajustes avanzados.</li>
           <li><strong><span class="key">HOLD</span> Reserva</strong> — guarda la pieza actual para más tarde (un uso por pieza).</li>
           <li><strong>👻 Pieza fantasma</strong> — la sombra marca dónde aterrizará la pieza.</li>
           <li><strong>🔥 Combos</strong> — limpiar líneas seguidas suma +50 × combo × nivel.</li>
           <li><strong>💫 T-spins, Back-to-Back y Perfect Clear</strong> — girar la T en un hueco con 3 esquinas ocupadas da un T-spin (completo 800/1200/1600 pts × nivel; mini 200/400). Encadenar Tetris o T-spins suma <strong>Back-to-Back ×1.5</strong>; vaciar el tablero entero da un <strong>Perfect Clear</strong> (+800 a +2000 × nivel).</li>
-          <li><strong>⚙️ Respuesta DAS/ARR</strong> — en el inicio (Ajustes avanzados) puedes elegir la respuesta al mantener ◀/▶: lenta, normal, rápida o personalizada. Se aplica a teclado, botones táctiles y mando.</li>
+          <li><strong>⚙️ Respuesta DAS/ARR</strong> — en el inicio (Ajustes avanzados) puedes elegir la respuesta al mantener ◀/▶: lenta, normal, rápida o personalizada (hasta ARR 0 ms instantáneo). Se aplica a teclado, botones táctiles y mando.</li>
           <li><strong>🎮 Mando</strong> — si conectas uno (layout estándar): cruceta o stick para mover, A rotar, B rotar atrás, X/LB reserva, RB/RT caída instantánea, Start pausa y Back ayuda.</li>
           <li><strong>📊 Resumen final</strong> — al terminar verás PPS, líneas/min, combo máximo, limpiezas, T-spins, Back-to-Back, Perfect Clears y tu récord local de ese tablero. El Top separa PC y Móvil.</li>
           <li><strong>⏱️ Nivel híbrido</strong> — subes cada 10 líneas o 45 s (lo que llegue antes), hasta el nivel 20. Al subir por un camino, el otro vuelve a empezar.</li>
@@ -237,8 +251,9 @@
         <details class="help-keyboard">
           <summary>⌨️ ¿Juegas con teclado? (opcional)</summary>
           <ul class="help-list">
-            <li><strong><span class="key">←</span> <span class="key">→</span></strong> mover · <strong><span class="key">↓</span></strong> caída suave · <strong><span class="key">↑</span> / <span class="key">X</span> / <span class="key">Z</span></strong> rotar.</li>
-            <li><strong><span class="key">Espacio</span></strong> caída instantánea · <strong><span class="key">C</span></strong> reserva · <strong><span class="key">H</span></strong> ayuda · <strong><span class="key">P</span></strong> pausa · <strong><span class="key">R</span></strong> reinicio.</li>
+            <li><strong><span class="key">←</span> <span class="key">→</span></strong> o <strong><span class="key">A</span> <span class="key">D</span></strong> mover · <strong><span class="key">↓</span></strong> / <strong><span class="key">S</span></strong> caída suave.</li>
+            <li><strong><span class="key">↑</span> / <span class="key">X</span> / <span class="key">W</span></strong> rotar CW · <strong><span class="key">Z</span> / <span class="key">Q</span></strong> rotar CCW · <strong><span class="key">F</span> / <span class="key">Ctrl</span></strong> giro 180°.</li>
+            <li><strong><span class="key">Espacio</span></strong> caída instantánea · <strong><span class="key">C</span> / <span class="key">Shift</span></strong> reserva · <strong><span class="key">H</span></strong> ayuda · <strong><span class="key">P</span></strong> pausa · <strong><span class="key">R</span></strong> reinicio.</li>
             <li><strong><span class="key">E</span></strong> efectos del fondo · <strong><span class="key">M</span></strong> música.</li>
           </ul>
         </details>
@@ -269,7 +284,7 @@
     </div>
 
     <!-- Controles táctiles (solo modo móvil/tableta):
-         izquierda: ↺↻ sobre ◀▶ grandes · derecha: HOLD aislada arriba + ⇊ grande en la esquina -->
+         izquierda: ↺↻ sobre ◀▶ grandes · derecha: HOLD aislada arriba + ▼ y ⇊ en la esquina -->
     <div id="touch-controls" class="hidden" aria-hidden="true">
       <div id="tc-pad">
         <div id="tc-rotate">
@@ -283,7 +298,10 @@
       </div>
       <div id="tc-buttons">
         <button id="tc-hold" type="button" class="tc-btn tc-small" aria-label="Reserva">HOLD</button>
-        <button id="tc-drop" type="button" class="tc-btn" aria-label="Caída instantánea">⇊</button>
+        <div id="tc-drop-row">
+          <button id="tc-down" type="button" class="tc-btn tc-soft" aria-label="Caída suave">▼</button>
+          <button id="tc-drop" type="button" class="tc-btn" aria-label="Caída instantánea">⇊</button>
+        </div>
       </div>
     </div>
 

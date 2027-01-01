@@ -82,9 +82,9 @@ describe('frameBandsFor', () => {
     expect(b.bottom).toBeCloseTo(200 / 844, 5);
   });
 
-  it('en móvil horizontal reserva solo la tira superior', () => {
+  it('en móvil horizontal deja el 100 % vertical libre (el HUD va en columna lateral)', () => {
     const b = frameBandsFor({ width: 844, height: 390, touch: true });
-    expect(b.top).toBeCloseTo(104 / 390, 5);
+    expect(b.top).toBe(0);
     expect(b.bottom).toBe(0);
   });
 });

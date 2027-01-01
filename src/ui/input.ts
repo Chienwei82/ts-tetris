@@ -8,6 +8,7 @@ export interface InputActions {
   onDown: () => void;
   onRotateCW: () => void;
   onRotateCCW: () => void;
+  onRotate180?: () => void;
   onHardDrop: () => void;
   onHold: () => void;
   onPause: () => void;
@@ -72,20 +73,23 @@ export class InputController {
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowDown' || e.code === 'ArrowUp' || e.code === 'Space') e.preventDefault();
     const a = this.actions;
     switch (e.code) {
-      case 'ArrowLeft':
+      case 'ArrowLeft': case 'KeyA':
         if (!e.repeat) { a.onLeft(); this.leftShift.press(); }
         break;
-      case 'ArrowRight':
+      case 'ArrowRight': case 'KeyD':
         if (!e.repeat) { a.onRight(); this.rightShift.press(); }
         break;
-      case 'ArrowDown':
+      case 'ArrowDown': case 'KeyS':
         if (!e.repeat) { a.setSoftDrop(true); a.onDown(); }
         break;
-      case 'ArrowUp': case 'KeyX':
+      case 'ArrowUp': case 'KeyX': case 'KeyW':
         if (!e.repeat) a.onRotateCW();
         break;
-      case 'KeyZ':
+      case 'KeyZ': case 'KeyQ':
         if (!e.repeat) a.onRotateCCW();
+        break;
+      case 'KeyF': case 'ControlLeft':
+        if (!e.repeat) a.onRotate180?.();
         break;
       case 'Space':
         if (!e.repeat) a.onHardDrop();
@@ -115,9 +119,9 @@ export class InputController {
   }
   private onKeyUp(e: KeyboardEvent): void {
     switch (e.code) {
-      case 'ArrowLeft': this.leftShift.release(); break;
-      case 'ArrowRight': this.rightShift.release(); break;
-      case 'ArrowDown': this.actions.setSoftDrop(false); break;
+      case 'ArrowLeft': case 'KeyA': this.leftShift.release(); break;
+      case 'ArrowRight': case 'KeyD': this.rightShift.release(); break;
+      case 'ArrowDown': case 'KeyS': this.actions.setSoftDrop(false); break;
     }
   }
   /** Call each frame for auto-shift. */
